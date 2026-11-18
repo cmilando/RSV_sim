@@ -4,6 +4,9 @@
 #' ////////////////////////////////////////////////////////////////////////////
 #' ============================================================================
 
+# population
+pop_df <- readRDS("demo_pop.RDS")
+
 Rcpp::sourceCpp("contact_matrix.cpp")
 
 true_contact_mat <- contact_matrix_cpp(

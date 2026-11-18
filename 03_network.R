@@ -45,6 +45,7 @@
 
 library(data.table)
 library(raster)
+library(ggplot2)
 
 # /////////////////////////////////////////////////////////////////////////////
 # =============================================================================
@@ -130,7 +131,7 @@ simple_cm_v2
 
 ggplot(simple_cm_v2) +
   geom_tile(aes(x = resp_age, y = contact_age, fill = ncont)) +
-  scale_fill_viridis_c()
+  scale_fill_viridis_c(option = 'magma')
 
 
 # /////////////////////////////////////////////////////////////////////////////
