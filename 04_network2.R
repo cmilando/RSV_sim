@@ -2,8 +2,17 @@
 # =============================================================================
 # Creating cliques within networks
 #
-# TODO: I dont think I'm capping the search by nZ yet
-#       Right because look at 8. so it needs to take those out as well.
+# TODO: do you need to change the loop order to also be a chain?
+#
+#
+# Observations:
+#   -- so far it just seems like the 2 is working, not 3
+#
+# Next Steps:
+#   -- Getting M and Z in the picture
+#   -- generalize to multiple age groups
+#   -- structural uncertainy analysis
+#   -- Jan 12 soceity for decision-making abstract -- https://smdm.org/annual-meeting/
 #
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
@@ -105,45 +114,56 @@ current_z_wrap = function(obj, xlist, curr_list = c()) {
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
 
-
-plot_graph <- function() {
-
+get_edges <- function(xlist) {
   # Extract edges from zlist
-  edges <- do.call(rbind, lapply(zlist, function(x) {
+  edges <- do.call(rbind, lapply(xlist, function(x) {
 
-    if (length(x$contactZ) == 0) return(NULL)
+    if (length(x$contactZ) == 0) {
+      data.frame(
+        from = x$id,
+        to = x$id
+      )
+    } else {
+      data.frame(
+        from = x$id,
+        to = x$contactZ
+      )
+    }
 
-    data.frame(
-      from = x$id,
-      to = x$contactZ
-    )
+
 
   }))
+  return(edges)
+}
+
+plot_graph <- function(edges) {
 
   # Create graph
   g <- graph_from_data_frame(
     edges,
-    directed = FALSE,
-    vertices = data.frame(
-      name = sapply(zlist, function(x) x$id)
-    )
+    directed = FALSE
+    # vertices = data.frame(
+    #   name = sapply(xlist, function(x) x$id)
+    # )
   )
 
   # simplify
   g <- simplify(g, remove.multiple = TRUE, remove.loops = TRUE)
 
   # Plot
-  lay <- layout_with_graphopt(
-    g,
-    niter = 1000,
-    charge = 0.4,        # Increase repulsion (default 0.001)
-    spring.length = 10,   # Increase preferred edge length
-    spring.constant = 1
-  )
+  # lay <- layout_with_graphopt(
+  #   g,
+  #   niter = 1000,
+  #   charge = 0.4,        # Increase repulsion (default 0.001)
+  #   spring.length = 10,   # Increase preferred edge length
+  #   spring.constant = 1
+  # )
+
+  # rglplot(g)
 
   plot(
     g,
-    lay = lay,
+    #lay = lay,
     vertex.size = 12,
     vertex.label = V(g)$name,
     vertex.label.cex = 0.7,
@@ -156,18 +176,36 @@ plot_graph <- function() {
 
 # /////////////////////////////////////////////////////////////////////////////
 # =============================================================================
-# CREATE POPULATIONS
+# POPULATION PARAMS
+#
+# good results right now for 10 - 2 - 12245
+# good results right now for 12 - 3 - 12245
+# -----> plotting the graph changes it because it has a seed that shifts things
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
 
 # needs to be sufficiently large
-Npeople <- 10
+Npeople <- 12
 
 # this is sortof of wherethe contact matrix comes in
+
 # zPois <- sample(c(2, 3), size = Npeople, replace = T)
-zPois = rep(2, times = Npeople)
+zPois = rep(3, times = Npeople)
+# zPois = c(3, 3, rep(2, times = Npeople - 2))
+# zPois <- sample(c(2, 3), size = Npeople, replace = T)
+
 # mPois <- sample(c(1, 2), size = Npeople, replace = T)
 mPois = rep(1, times = Npeople)
+
+# sampling happens
+set.seed(12245)
+
+
+# /////////////////////////////////////////////////////////////////////////////
+# =============================================================================
+# CREATE POPULATIONS
+# =============================================================================
+# /////////////////////////////////////////////////////////////////////////////
 
 zlist <- vector("list", Npeople)
 for(i in 1:Npeople) {
@@ -226,24 +264,19 @@ rho_boost = 10000
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
 
-# sampling happens
-set.seed(12223)
 
-for(zi in 1:length(zlist)) {
+set_contacts <- function(zi) {
 
   # ******
   # zi = 1
   # ******
-  cat("*********\n")
-  cat("ID: ", zi, "\n")
-
 
   this_obj = zlist[[zi]]
 
   #
   if(this_obj$nZ - length(this_obj$contactZ) == 0) {
     cat("already full -- next!\n")
-    next
+    return(NULL)
   }
 
   # now what happens when you go to 2
@@ -276,6 +309,7 @@ for(zi in 1:length(zlist)) {
     #
     # and who to really elevate
     current_z_wrap(zlist[[this_obj$id]], "Z")
+
     rr <- which(zIDs %in% current_z_wrap(zlist[[this_obj$id]], "Z"))
     rr
     probs[rr] <- probs[rr] + rho_boost
@@ -283,10 +317,12 @@ for(zi in 1:length(zlist)) {
 
     # and who to remove
     remX = which(zIDs %in% zlist[[this_obj$id]]$contactZ)
+    remX
     zIDs <- zIDs[-remX]
     probs <- probs[-remX]
     zIDs
     probs
+    cbind(zIDs, probs)
 
   }
 
@@ -298,44 +334,22 @@ for(zi in 1:length(zlist)) {
       to_remove = c(to_remove, xi)
     }
   }
+  # intersect with current list
+  to_remove <- intersect(zIDs, to_remove)
+  to_remove
+
   if(length(to_remove) > 0) {
     cat("removing some who are full\n")
     remX = which(zIDs %in% to_remove)
+    remX
     zIDs <- zIDs[-remX]
     probs <- probs[-remX]
     zIDs
     probs
+    cbind(zIDs, probs)
   }
 
   ## -- STEP 4 --
-  ## if any are left, sample these
-  # now loop through, each person should have
-  # 2+- Z contacts
-  # and 1+- M contacts
-  # continue = TRUE
-  # sample_iter = 1
-  # while(continue) {
-  #
-  #   cat("Sample Iter:", sample_iter, "\n")
-  #
-  #   # sample
-  #   to_add <- sample(zIDs, size = this_obj$nZ, prob = probs)
-  #
-  #   # are any of these full?
-  #   ok_to_add = rep(TRUE, times = length(to_add))
-  #   for(sampleZi in 1:length(to_add)) {
-  #     check_obj = zlist[[to_add[sampleZi]]]
-  #     if(length(check_obj$contactZ) >= check_obj$nZ) {
-  #       ok_to_add[sampleZi] = FALSE
-  #     }
-  #   }
-  #   if(all(ok_to_add) == TRUE) {
-  #     continue = FALSE
-  #   } else {
-  #     sample_iter = sample_iter + 1
-  #   }
-  # }
-
   zIDs
 
   if(length(zIDs) > 0) {
@@ -343,15 +357,17 @@ for(zi in 1:length(zlist)) {
     cat("Sampling...\n")
 
     if(length(zIDs) <=  (this_obj$nZ - length(this_obj$contactZ))) {
+
       cat("one possible choice\n")
       to_add <- zIDs
 
     } else {
       cat("many choices\n")
 
-      to_add <- sample(zIDs,
-                       size = this_obj$nZ - length(this_obj$contactZ),
-                       prob = probs)
+      sz = this_obj$nZ - length(this_obj$contactZ)
+
+      to_add <- sample(zIDs, size = sz, prob = probs)
+
     }
 
     cat(to_add, "\n")
@@ -363,9 +379,56 @@ for(zi in 1:length(zlist)) {
 
   }
 
-  # plot
-  # plot_graph()
+  ## then call again on each contact you have
+  for(yi in this_obj$contactZ) {
+    set_contacts(yi)
+  }
+}
+
+for(zi in 1:length(zlist)) {
+
+  cat("*********\n")
+  cat("ID: ", zi, "\n")
+
+  set_contacts(zi)
 
 }
 
-plot_graph()
+# /////////////////////////////////////////////////////////////////////////////
+# =============================================================================
+# PLOT
+# =============================================================================
+# /////////////////////////////////////////////////////////////////////////////
+
+# Initialize layout (run once)
+g0 <- graph_from_data_frame(get_edges(zlist), directed = FALSE)
+g0 <- simplify(g0, remove.multiple = TRUE, remove.loops = TRUE)
+
+set.seed(123)
+graph_layout <- layout_with_fr(g0, niter = 1000)
+
+# Save vertex IDs alongside coordinates
+rownames(graph_layout) <- V(g0)$name
+
+
+plot_graph <- function(edges, graph_layout) {
+
+  g <- graph_from_data_frame(edges, directed = FALSE)
+  g <- simplify(g, remove.multiple = TRUE, remove.loops = TRUE)
+
+  # Match existing coordinates to vertex IDs
+  lay <- graph_layout[V(g)$name, , drop = FALSE]
+
+  plot(
+    g,
+    layout = lay,
+    vertex.size = 12,
+    vertex.label = V(g)$name,
+    vertex.label.cex = 0.7,
+    vertex.color = "tomato",
+    edge.color = "black",
+    edge.width = 5
+  )
+}
+
+plot_graph(get_edges(zlist), graph_layout)
