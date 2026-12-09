@@ -161,11 +161,11 @@ plot_graph <- function() {
 # /////////////////////////////////////////////////////////////////////////////
 
 # needs to be sufficiently large
-Npeople <- 30
+Npeople <- 10
 
 # this is sortof of wherethe contact matrix comes in
 # zPois <- sample(c(2, 3), size = Npeople, replace = T)
-zPois = rep(3, times = Npeople)
+zPois = rep(2, times = Npeople)
 # mPois <- sample(c(1, 2), size = Npeople, replace = T)
 mPois = rep(1, times = Npeople)
 
@@ -215,10 +215,10 @@ mlist[[1]]
 # /////////////////////////////////////////////////////////////////////////////
 
 # baseline
-rho_baseline = 0.0001
+rho_baseline = 1
 
 # this is the amount of connectivity
-rho_boost = 8000
+rho_boost = 10000
 
 # /////////////////////////////////////////////////////////////////////////////
 # =============================================================================
@@ -227,7 +227,7 @@ rho_boost = 8000
 # /////////////////////////////////////////////////////////////////////////////
 
 # sampling happens
-set.seed(1234)
+set.seed(12223)
 
 for(zi in 1:length(zlist)) {
 
@@ -342,13 +342,12 @@ for(zi in 1:length(zlist)) {
 
     cat("Sampling...\n")
 
-    if(length(zIDs) == 1) {
+    if(length(zIDs) <=  (this_obj$nZ - length(this_obj$contactZ))) {
       cat("one possible choice\n")
       to_add <- zIDs
+
     } else {
       cat("many choices\n")
-
-
 
       to_add <- sample(zIDs,
                        size = this_obj$nZ - length(this_obj$contactZ),
@@ -365,7 +364,7 @@ for(zi in 1:length(zlist)) {
   }
 
   # plot
-  plot_graph()
+  # plot_graph()
 
 }
 
