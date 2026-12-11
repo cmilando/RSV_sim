@@ -5,18 +5,21 @@
 #
 # Observations:
 #   -- seems like if its a regular number, clusters form. otherwise its a network
-#
+#   -- would be good to test that this actually represents the contact matrix
+#      that you put in
 #
 # Next Steps:
-#   -- Getting M and Z in the picture
 #   -- generalize to multiple age groups
 #   -- structural uncertainy analysis
-#   -- Jan 12 soceity for decision-making abstract -- https://smdm.org/annual-meeting/
+#   -- Jan 12 soceity for decision-making abstract
 #
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
 
 library(igraph)
+library(ggplot2)
+
+source("06_set_Contacts.R")
 
 # /////////////////////////////////////////////////////////////////////////////
 # =============================================================================
@@ -64,50 +67,6 @@ setContact <- function(obj, xlist, type_to_add, id_to_add) {
 
 }
 
-# recursive function to find all connections of those I am connected to
-# does it matter how close the connection is? lets see, lets start with no
-current_z_connections = function(obj, xlist, curr_list = c()) {
-
-  # cat("< obj :", obj$id, ",", curr_list, " >\n")
-
-  for(zi in 1:length(obj$contactZ)) {
-
-    rr <- obj$contactZ[zi]
-
-    # *** TO INCREASE THE FREQUENCY I THINK YOU HAVE TO ADJUST THIS ***
-    if(!(rr %in% curr_list)) {
-
-      curr_list = c(curr_list, rr)
-
-      curr_list = current_z_connections(xlist[[rr]],
-                                        xlist, curr_list)
-
-    }
-
-  }
-
-  return(curr_list)
-
-}
-
-current_z_wrap = function(obj, xlist, curr_list = c()) {
-
-  if(is.null(obj$contactZ)) return(NULL)
-
-  curr_list = current_z_connections(obj, zlist)
-
-  # removes self
-  rr <- which(curr_list != obj$id)
-  curr_list <- curr_list[rr]
-
-  # remove current contacts
-  rr <- which(!(curr_list %in% obj$contactZ))
-  curr_list <- curr_list[rr]
-
-  return(curr_list)
-
-}
-
 # /////////////////////////////////////////////////////////////////////////////
 # =============================================================================
 # GRAPH the network
@@ -130,8 +89,6 @@ get_edges <- function(xlist) {
       )
     }
 
-
-
   }))
   return(edges)
 }
@@ -142,34 +99,23 @@ plot_graph <- function(edges) {
   g <- graph_from_data_frame(
     edges,
     directed = FALSE
-    # vertices = data.frame(
-    #   name = sapply(xlist, function(x) x$id)
-    # )
   )
 
   # simplify
   g <- simplify(g, remove.multiple = TRUE, remove.loops = TRUE)
 
-  # Plot
-  # lay <- layout_with_graphopt(
-  #   g,
-  #   niter = 1000,
-  #   charge = 0.4,        # Increase repulsion (default 0.001)
-  #   spring.length = 10,   # Increase preferred edge length
-  #   spring.constant = 1
-  # )
-
-  # rglplot(g)
-
   plot(
     g,
     #lay = lay,
-    vertex.size = 12,
-    vertex.label = V(g)$name,
-    vertex.label.cex = 0.7,
+    # vertex.size = 12,
+    vertex.size = 5,
+    # vertex.label = V(g)$name,
+    vertex.label = NA,
+    # vertex.label.cex = 0.7,
     vertex.color = "tomato",
     edge.color = "black",
-    edge.width = 5,
+    # edge.width = 5,
+    edge.width = 2,
     layout = layout_with_fr(g)
   )
 }
@@ -186,19 +132,21 @@ plot_graph <- function(edges) {
 # /////////////////////////////////////////////////////////////////////////////
 
 # needs to be sufficiently large
-Npeople <- 27
+Npeople <- 20
 
 # this is sortof of wherethe contact matrix comses in
 
 # zPois <- sample(c(2, 3), size = Npeople, replace = T)
-zPois = rep(10, times = Npeople)
-#zPois = rpois(Npeople, 10) + 1
+# zPois = rep(3, times = Npeople)
+zPois = rpois(Npeople, 1.5)
 # zPois = c(3, 3, 3, rep(3, times = Npeople - 3))
 # zPois <- sample(c(2, 3,4), size = Npeople, replace = T)
-zPois
+ggplot(data.frame(zPois)) + geom_histogram(aes(x = factor(zPois)),
+                                           stat = 'count')
 
 # *****************
 # AND THE NUMBER OF CLIQUES IS NOW
+# only if its regular
 Npeople / (mean(zPois) + 1)
 # *****************
 
@@ -214,7 +162,7 @@ verbose = FALSE
 # run it
 for(runi in 1:100) {
   source("06_runIt.R")
-  Sys.sleep(1)
+  Sys.sleep(2)
 }
 
 
