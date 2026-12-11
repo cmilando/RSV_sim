@@ -1,0 +1,429 @@
+---
+title: "A 100,000-person contact network that matches the Epistorm-Mix contact matrices"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+params:
+  n_people: 100000
+  seed: 12245
+  check_vs_02: true
+  save_output: true
+---
+
+```{r setup, include = FALSE}
+# the code paths are relative to the repo root (one level up from this file)
+knitr::opts_knit$set(root.dir = normalizePath(".."))
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.align = "center")
+```
+
+This vignette does two things, using the Rcpp version of the network code in
+`network_K_cpp/`:
+
+1. **Builds the Epistorm-Mix contact matrices**, one per setting (Household,
+   School, Work, Other) and Total, with the same method as
+   `02_EpistormMix.R` (`age_matrix_s_fct`).
+2. **Builds a population of about `r format(params$n_people, big.mark = ",")`
+   people** whose contact network reproduces those matrices, setting by
+   setting:
+   - **Household**: complete household groups whose make-up is fitted to the
+     survey household matrix
+   - **School**: venues for each level of the US school system (child care,
+     elementary, middle, high, college)
+   - **Work**: workplaces of the median worker's size
+   - **Other**: no venues
+
+It then checks that applying the survey's own matrix method to the simulated
+people gives back each setting's target matrix.
+
+Render from the repo root with
+`rmarkdown::render("network_K_cpp/vignette_100k.Rmd")`. Set
+`params = list(n_people = 20000)` for a quicker run.
+
+# Setup
+
+```{r packages}
+library(data.table)
+library(ggplot2)
+library(igraph)
+library(knitr)
+
+for (f in c("00_people.R", "01_sampler.R", "02_validate.R", "06_epistorm.R",
+            "07_layers.R", "09_venues.R", "10_layer_report.R",
+            "venue_sizes.R", "school_system_us.R")) {
+  source(file.path("network_K_cpp", f))
+}
+```
+
+`01_sampler.R` compiles `sampler.cpp` (the C++ sampler) the first time it is
+sourced in a session. It builds exactly the same networks as the R sampler in
+`network_K/`, only faster (`13_test_cpp_vs_r.R`).
+
+Model settings:
+
+```{r parameters}
+n_people <- params$n_people
+seed     <- params$seed
+
+# closure strength per setting (extra weight per shared contact)
+rho_boost <- list(Household = 0,      # households are complete groups
+                  School    = 100,
+                  Work      = 100,
+                  Other     = 10)
+layer_order <- c("Household", "School", "Work", "Other")
+
+# venues: school levels from school_system_us.R; one workplace size
+venue_spec <- list(School = list(system = SCHOOL_SYSTEM_US),
+                   Work   = list(sizes = WORK_MEDIAN_SIZE, max_size = Inf))
+
+lambda_hh <- 1e-5     # pull of the household fit toward the survey's own mix
+```
+
+# The Epistorm-Mix contact matrices
+
+## Data and age groups
+
+The survey has one row per respondent (age and survey weight) and one row per
+reported contact (contact age and setting). Ages are grouped as in
+`02_EpistormMix.R`: `[0,5]`, `(5,10]`, ..., `(75,80]`, `(80,120]`.
+
+```{r survey-data}
+ep <- load_epistorm()            # imputed_resp.csv and imputed_cont.csv
+cut_fun <- make_cut_fun(CUT_BREAKS_02)
+lev <- levels(cut_fun(0:100))
+K   <- length(lev)
+
+c(respondents = nrow(ep$resp), contacts = nrow(ep$cont), age_groups = K)
+table(ep$cont$cont_setting, useNA = "ifany")
+```
+
+## Matrices per setting
+
+`epistorm_fct_matrix()` is the `age_matrix_s_fct` method of
+`02_EpistormMix.R`: the weighted number of contacts each age group reports with
+each other age group, divided by that group's weighted number of respondents.
+Contacts with a missing setting or age are dropped, as in 02.
+
+```{r matrices}
+D_list <- setting_matrices(ep, cut_fun, lev)   # Household, School, Work, Other, Total
+sapply(D_list, dim)
+
+# the four settings add up to Total
+stopifnot(isTRUE(all.equal(Reduce(`+`, D_list[EPISTORM_SETTINGS]),
+                           D_list$Total)))
+```
+
+As a check, the Total matrix is compared with `age_matrix_s_fct` from running
+`02_EpistormMix.R` itself (up to that line; its GAM smoothing is skipped):
+
+```{r check-vs-02, eval = params$check_vs_02}
+e02 <- new.env()
+for (ex in parse("02_EpistormMix.R")) {
+  txt <- paste(deparse(ex), collapse = " ")
+  if (grepl("^xenv (=|<-)", txt)) { e02$xenv <- "Total"; next }
+  if (grepl("gam\\(|predict\\(", txt)) next
+  eval(ex, envir = e02)
+  if (grepl("age_matrix_s_fct\\[, `?:=`?\\(ncont", txt)) break
+}
+ref <- e02$age_matrix_s_fct
+D02 <- to_matrix(data.table(resp_grp = ref$resp_age_by5_80,
+                            cont_grp = ref$cont_age_by5_80,
+                            ncont = ref$ncont), lev)
+all.equal(D_list$Total, D02)
+```
+
+Mean contacts per person in each setting (weighted by the 2024 Census age
+distribution):
+
+```{r mean-contacts}
+census <- census_by_cut(cut_fun)
+props  <- cut_props(census, lev)
+kable(t(round(sapply(D_list, function(D) sum(rowSums(D) * props)), 2)))
+```
+
+```{r plot-matrices, fig.width = 13, fig.height = 3.6}
+long <- rbindlist(lapply(names(D_list), function(L) data.table(
+  resp_grp = factor(rep(lev, times = K), levels = lev),
+  cont_grp = factor(rep(lev, each = K), levels = lev),
+  ncont = as.vector(D_list[[L]]), setting = factor(L, levels = names(D_list)))))
+ggplot(long) +
+  geom_tile(aes(resp_grp, cont_grp, fill = ncont)) +
+  facet_wrap(~ setting, nrow = 1) +
+  scale_fill_viridis_c(trans = "sqrt") +
+  coord_fixed() +
+  labs(x = "Respondent age", y = "Contact age", fill = "contacts\n(sqrt)") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 5),
+        axis.text.y = element_text(size = 5))
+```
+
+## Reciprocal targets
+
+In a network every contact counts for both people, so the total number of
+contacts between groups g and h must be the same from either side:
+`N_g C[g,h] = N_h C[h,g]`. The survey does not satisfy this exactly (each age
+group answers separately), so each setting's target is made reciprocal for the
+simulated group sizes by averaging the two sides (`symmetrize_C()`):
+
+`C'[g,h] = 0.5 (C[g,h] + C[h,g] N_h / N_g)`
+
+The simulated network is validated against these reciprocal targets. The gap
+between target and survey is the reciprocity adjustment, which no population
+size can remove.
+
+# Building the population
+
+## Households
+
+Each survey respondent, plus the ages of their household contacts (all
+recorded as "Person I live with"), gives one household make-up. Bigger
+households are more likely to contain a respondent, so each make-up is
+weighted by survey weight / household size.
+
+`fit_households()` finds how many households of each make-up are needed so
+that (a) people per age group match the Census and (b) the household contact
+matrix, with everyone in a household in contact with everyone else, matches
+the reciprocal household target.
+
+```{r household-fit}
+tmpl <- household_templates(ep, cut_fun, lev)
+C_hh <- symmetrize_C(D_list$Household, props)
+fit  <- fit_households(tmpl, props, C_hh, lambda = lambda_hh)
+
+data.frame(
+  survey_makeups      = nrow(tmpl$M),
+  makeups_used        = fit$n_types_used,
+  people_vs_census    = sprintf("%.3f-%.3f", min(fit$people_fit),
+                                max(fit$people_fit)),
+  cor_household_fit   = round(cor(as.vector(fit$C_fit), as.vector(C_hh)), 4),
+  max_abs_diff        = round(max(abs(fit$C_fit - C_hh)), 4)
+)
+```
+
+Households are then drawn and filled with people. The population is the
+people in these households, so its size is close to, not exactly,
+`n_people`. Each person gets a single-year age within their age group from the
+2024 Census.
+
+```{r population}
+set.seed(seed)
+pop <- households_population(n_people, tmpl, fit$y, census, lev)
+c(people = pop$N, households = length(pop$hh_sizes))
+```
+
+```{r population-checks, fig.width = 10, fig.height = 3.5}
+age_check <- data.table(grp = factor(lev, levels = lev),
+                        census = as.numeric(props),
+                        simulated = as.numeric(pop$N_g / pop$N))
+p1 <- ggplot(melt(age_check, id.vars = "grp")) +
+  geom_col(aes(grp, value, fill = variable), position = "dodge") +
+  labs(title = "Age distribution", x = NULL, y = "share", fill = NULL) +
+  theme_bw() + theme(axis.text.x = element_text(angle = 90, size = 6),
+                     legend.position = "bottom")
+
+hh_n <- as.data.table(ep$cont)[cont_setting == "Household", .N, by = resp_id]
+rs <- hh_n[as.data.table(ep$resp), on = "resp_id"][is.na(N), N := 0]
+hh_sizes <- rbind(
+  rs[, .(share = sum(weight)), by = .(size = pmin(N + 1, 8))][
+    , `:=`(share = share / sum(share), source = "survey (contacts + 1)")],
+  data.table(size = pmin(pop$hh_sizes[pop$hh], 8))[
+    , .(share = .N / pop$N), by = size][, source := "simulated"])
+p2 <- ggplot(hh_sizes) +
+  geom_col(aes(factor(size), share, fill = source), position = "dodge") +
+  scale_x_discrete(labels = function(x) ifelse(x == "8", "8+", x)) +
+  labs(title = "People by household size", x = "household size",
+       y = "share of people", fill = NULL) +
+  theme_bw() + theme(legend.position = "bottom")
+
+gridExtra_available <- requireNamespace("gridExtra", quietly = TRUE)
+if (gridExtra_available) gridExtra::grid.arrange(p1, p2, nrow = 1) else {
+  print(p1); print(p2)
+}
+```
+
+## Schools and workplaces
+
+People join a school or workplace with the survey's share, by age group, of
+respondents who report any contact in that setting. Schools are split by
+level of the US school system (`school_system_us.R`; edit or replace this file
+for another country):
+
+```{r school-system}
+kable(SCHOOL_SYSTEM_US[, c("level", "grades", "age_min", "age_max",
+                           "venue_size", "source")])
+```
+
+Staff (school members older than every level) are spread over the levels in
+proportion to their number of students. Every workplace has
+`r WORK_MEDIAN_SIZE` people, the size of the median worker's workplace (BLS
+QCEW, `venue_sizes.R`).
+
+Within each venue the sampler forms the contacts; contacts a venue cannot hold
+(for example with an age group it has few of) are then filled with members of
+other venues of the same setting ("spillover"). Spillover contacts can be read
+as people from outside the workplace or school who interact with someone there
+(customers, clients, visitors).
+
+## Building all four settings
+
+The settings are built in the order Household, School, Work, Other. A pair of
+people is connected in at most one setting, as in the survey, where each
+reported contact has one setting.
+
+```{r build}
+build_time <- system.time(
+  layers <- build_venue_layers(pop, D_list, rho_boost, ep, cut_fun, venue_spec,
+                               order = layer_order, spillover = TRUE,
+                               totals = "expected")
+)
+build_time[["elapsed"]]
+```
+
+Basic checks: each layer's bookkeeping is consistent, no pair appears in two
+settings, and every household is a complete group.
+
+```{r checks}
+for (L in names(layers)) check_integrity(layers[[L]])
+stopifnot(layer_overlap(layers) == 0)
+hh_edges <- nrow(get_edges_K(layers$Household))
+stopifnot(hh_edges == sum(pop$hh_sizes * (pop$hh_sizes - 1) / 2))
+"all checks passed"
+```
+
+# Do the simulated matrices match?
+
+Every simulated person is treated as a survey respondent (weight 1) who
+reports all of their contacts, with the setting as the contact setting. The
+same `epistorm_fct_matrix()` is then applied, per setting and for Total, and
+the result is compared with the reciprocal target.
+
+```{r validate}
+mats <- layer_matrices(layers, D_list, pop$age, pop$N_g, cut_fun, lev)
+summ <- layer_table(layers, mats, pop$N_g, rho_boost)
+kable(summ[, .(setting, mean_target, mean_sim, slots_filled, cor_sim_target,
+               mad_sim_target, max_sim_target, result, transitivity)],
+      col.names = c("setting", "target contacts/person", "simulated",
+                    "slots filled", "correlation", "mean |diff|",
+                    "max |diff|", "result", "clustering"))
+```
+
+`result` is PASS when the correlation is at least 0.99 and at least 99% of
+contact slots are filled. `clustering` is the global transitivity of each
+setting's network; households are complete groups, so theirs is 1.
+
+```{r plots}
+all_long <- layer_long(mats, lev)
+pl <- layer_plots(all_long, sprintf(", N = %s",
+                                    format(pop$N, big.mark = ",")))
+```
+
+```{r plot-heat, fig.width = 10, fig.height = 14}
+pl$heat
+```
+
+The left column of the next figure is the validation (simulated minus target);
+the right column is the reciprocity adjustment (target minus survey), on the
+same colour scale.
+
+```{r plot-diff, fig.width = 10, fig.height = 14}
+pl$diff
+```
+
+```{r plot-scatter, fig.width = 13, fig.height = 3.5}
+pl$scatter
+```
+
+```{r plot-rows, fig.width = 13, fig.height = 4}
+pl$rows
+```
+
+## Venues
+
+```{r venues}
+venue_diag <- rbindlist(lapply(layer_order, function(L) {
+  net <- layers[[L]]
+  v <- net$venue_id
+  data.table(
+    setting = L,
+    venues  = if (is.null(v)) NA else uniqueN(v[!is.na(v)]),
+    members = if (is.null(v)) NA else sum(!is.na(v)),
+    share_contacts_inside_venue = if (is.null(v)) NA else
+      round(net$within_venue / sum(realized_counts(net)), 3))
+}))
+kable(venue_diag)
+
+sch  <- layers$School
+v    <- sch$venue_id
+vlev <- attr(v, "level")
+e    <- get_edges_K(sch)
+inside <- !is.na(v[e$from]) & v[e$from] == v[e$to]
+kable(rbindlist(lapply(SCHOOL_SYSTEM_US$level, function(l) {
+  mem <- which(!is.na(v) & vlev[v] == l)
+  touch <- e$from %in% mem | e$to %in% mem
+  data.table(level = l, members = length(mem), venues = uniqueN(v[mem]),
+             share_contacts_inside_venue = round(mean(inside[touch]), 3))
+})))
+```
+
+Share of each age group with any contact in each setting, survey vs
+simulated:
+
+```{r any-contact, fig.width = 13, fig.height = 3.5}
+any_tab <- rbindlist(lapply(layer_order, function(L) {
+  surv <- membership_probs(ep, cut_fun, lev, L, floor_p = 0)
+  deg  <- rowSums(realized_counts(layers[[L]]))
+  sim  <- tapply(deg > 0, factor(pop$group, levels = seq_len(K)), mean)
+  data.table(setting = factor(L, levels = layer_order),
+             grp = factor(lev, levels = lev),
+             survey = as.numeric(surv), simulated = as.numeric(sim))
+}))
+ggplot(melt(any_tab, id.vars = c("setting", "grp"),
+            variable.name = "source", value.name = "share")) +
+  geom_line(aes(grp, share, colour = source, group = source)) +
+  facet_wrap(~ setting, nrow = 1) +
+  labs(x = "Age group", y = "share with any contact", colour = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 90, size = 5),
+        legend.position = "bottom")
+```
+
+School and Work match by construction (membership comes from the survey).
+Other has no membership step, so more people have an Other contact than in
+the survey, although the Other matrix still matches.
+
+# Saving the population
+
+One row per person (age, age group, household, school and workplace venue,
+school level) and one row per contact (the two people and the setting).
+
+```{r save, eval = params$save_output}
+people <- data.table(
+  id           = seq_len(pop$N),
+  age          = pop$age,
+  age_group    = factor(lev[pop$group], levels = lev),
+  household    = pop$hh,
+  school       = layers$School$venue_id,
+  school_level = attr(layers$School$venue_id, "level")[layers$School$venue_id],
+  workplace    = layers$Work$venue_id
+)
+attr(people$school, "level") <- NULL
+contacts <- layer_edges(layers)[, .(from, to, setting)]
+
+dir.create("network_K_cpp/output", showWarnings = FALSE)
+out_file <- sprintf("network_K_cpp/output/population_%d.rds", pop$N)
+saveRDS(list(people = people, contacts = contacts,
+             settings = list(seed = seed, rho_boost = rho_boost,
+                             school_system = SCHOOL_SYSTEM_US,
+                             work_size = WORK_MEDIAN_SIZE)),
+        out_file)
+c(file = out_file, people = nrow(people), contacts = nrow(contacts))
+head(people)
+```
+
+# Session info
+
+```{r session}
+sessionInfo()
+```

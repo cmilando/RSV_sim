@@ -1,0 +1,74 @@
+# network_K_cpp: Rcpp version of network_K (project notes)
+
+Read `network_K/CLAUDE.md` first for the model, the design decisions and the
+validation history. This folder is the same final pipeline (households,
+school levels, work venues, Other; validated per setting) with the sampler
+in C++. Run everything from the repo root.
+
+## What is in C++ and what is not
+
+- `sampler.cpp` (`build_network_cpp`): the person loop, `fill_person()`
+  (candidates, shared-contact weights, weighted draw) and the depth-first
+  `set_contacts()`. This was the slow part (many small R calls per person).
+- Everything else is the R code from `network_K/`, copied with paths changed
+  to `network_K_cpp/`: target drawing, the household fit (quadprog), venue
+  assignment, the Epistorm-Mix method, validation and plots.
+- `01_sampler.R` is a drop-in wrapper: `build_network()` has the same
+  arguments and works on the same `net` object (people environments,
+  `remaining`, optional `net$venue` and `net$exclude`).
+
+## Same results as the R version
+
+The C++ sampler uses R's random number stream exactly as the R code does:
+- block order: R's `sample.int(K)` (`R_unif_index`, as in `do_sample`)
+- weighted draw: R's `sample.int(n, k, prob = w)` without replacement
+  (`FixupProb` + `ProbSampleNoReplace`, using R's own `revsort`)
+- person order: drawn in R by the wrapper, as before
+
+So, for a given seed, C++ and R build identical networks.
+`13_test_cpp_vs_r.R` checks this with `identical()` edge lists in 12 cases:
+06_runIt-style Z only, one layer (K 4 and 17, rho 0 / 100 / matrix, id or
+random order, fixed or random blocks, freeze_nn TRUE/FALSE), setting layers
+with no overlap, and the full venue build (N 2000 and 5000). All identical.
+`11_run_venues.R` here writes a `venues_validation.csv` byte-identical to
+`network_K/figures/venues_validation.csv`.
+
+## Speed (full venue build: households + 4 settings + edge list)
+
+| N | R (network_K) | C++ (network_K_cpp) | speed-up |
+|---|---|---|---|
+| 5,000 | 6.3 s | 0.35 s | 18x |
+| 20,000 | 78 s | 1.8 s | 43x |
+
+Besides the sampler, three R-side fixes in this folder matter for speed
+(results unchanged):
+- the wrapper writes contacts back through each person's environment;
+  `net$people[[i]]$contacts <- x` copies the whole list every time
+- `get_edges_K()` is vectorised (the R version grows vectors with `c()`)
+- `households_population()` finds members with `split()` instead of a
+  `which()` per household
+
+These three could be copied back to `network_K/` too.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `sampler.cpp` | C++ sampler (`build_network_cpp`) |
+| `01_sampler.R` | R wrapper: `build_network()`, `as_boost_matrix()`, `get_edges_K()` |
+| `00_people.R`, `02_validate.R`, `06_epistorm.R`, `07_layers.R`, `09_venues.R`, `10_layer_report.R`, `venue_sizes.R`, `school_system_us.R` | copies of the `network_K/` files (paths changed; `09_venues.R` has the `split()` speed fix) |
+| `11_run_venues.R` | venue pipeline + validation (as in `network_K/`) |
+| `12_plot_layers.R` | igraph of each setting |
+| `13_test_cpp_vs_r.R` | identity tests C++ vs R, and timing |
+| `vignette_100k.Rmd` / `.html` | builds the Epistorm-Mix matrices, then a ~100,000-person population (households, school levels, work, other) and validates every setting; saves `output/population_<N>.rds` (people table + contact list). Render from the repo root: `rmarkdown::render("network_K_cpp/vignette_100k.Rmd")`; `params = list(n_people = 20000)` for a quick run |
+
+At N = 99,948 (seed 12245): 44,886 households, build 10 s, whole vignette
+~30 s; every setting PASS with max |diff| <= 0.002 vs its reciprocal target;
+314,133 contacts. `check_integrity()` and `net_to_survey()` are vectorised in
+this folder (33 s and 18 s at 100k before; same checks and results).
+
+## Keeping the two folders in step
+
+The R files here are copies. A change to the model in `network_K/` must be
+made here too (or the other way around), then `13_test_cpp_vs_r.R` rerun:
+it fails if the two versions build different networks.
