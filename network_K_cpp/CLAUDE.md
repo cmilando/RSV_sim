@@ -54,6 +54,7 @@ These three could be copied back to `network_K/` too.
 
 | File | What it is |
 |---|---|
+| `METHODS.md` | full write-up of the final method (data, targets, households, venues, sampler, spillover, validation, results at N 99,948, limitations, abstract paragraph) |
 | `sampler.cpp` | C++ sampler (`build_network_cpp`) |
 | `01_sampler.R` | R wrapper: `build_network()`, `as_boost_matrix()`, `get_edges_K()` |
 | `00_people.R`, `02_validate.R`, `06_epistorm.R`, `07_layers.R`, `09_venues.R`, `10_layer_report.R`, `venue_sizes.R`, `school_system_us.R` | copies of the `network_K/` files (paths changed; `09_venues.R` has the `split()` speed fix) |
