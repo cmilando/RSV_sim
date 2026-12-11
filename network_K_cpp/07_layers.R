@@ -19,6 +19,7 @@
 #   layer_edges()       edge list with a setting column
 #   layer_overlap()     number of pairs in more than one layer (should be 0)
 #   union_igraph()      all layers as one igraph (edge attribute: setting)
+#   contacts_of()       who a person contacts, optionally by setting
 #
 # Needs 00_people.R, 01_sampler.R, 06_epistorm.R.
 # =============================================================================
@@ -116,4 +117,35 @@ clustering_of_graph <- function(g) {
     mean_local_cc = mean(transitivity(g, type = "local", isolates = "zero")),
     triangles = sum(count_triangles(g)) / 3,
     mean_degree = mean(degree(g)))
+}
+
+# -----------------------------------------------------------------------------
+# who does a person contact?
+#   contacts: the contact table (from, to, setting), e.g. layer_edges(layers)
+#             or the `contacts` saved by vignette_100k.Rmd
+#   id:       one or more person ids
+#   setting:  NULL (all settings) or e.g. "Other", c("School", "Work")
+#   people:   optional people table (with an `id` column); if given, the
+#             contact's attributes (age, household, ...) are joined on
+# returns one row per (person, contact): id, contact_id, setting, [attributes]
+# Each contact is stored once (from < to), so both columns are searched.
+# -----------------------------------------------------------------------------
+contacts_of <- function(id, contacts, setting = NULL, people = NULL) {
+  ct <- as.data.table(contacts)
+  # copy the arguments: inside ct[...] `setting` and `id` would mean columns
+  want_set <- setting
+  want_id  <- id
+  sel <- if (is.null(want_set)) ct else ct[ct[["setting"]] %in% want_set]
+  out <- rbind(
+    sel[from %in% want_id, .(id = from, contact_id = to,   setting)],
+    sel[to   %in% want_id, .(id = to,   contact_id = from, setting)]
+  )
+  setorder(out, id, setting, contact_id)
+  if (!is.null(people)) {
+    pp <- as.data.table(people)
+    setnames(pp, "id", "contact_id")
+    out <- pp[out, on = "contact_id"]
+    setcolorder(out, c("id", "contact_id", "setting"))
+  }
+  out[]
 }

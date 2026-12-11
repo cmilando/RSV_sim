@@ -67,6 +67,16 @@ At N = 99,948 (seed 12245): 44,886 households, build 10 s, whole vignette
 314,133 contacts. `check_integrity()` and `net_to_survey()` are vectorised in
 this folder (33 s and 18 s at 100k before; same checks and results).
 
+Saved population (`output/population_<N>.rds`): `people` (id, age, age group,
+household / school / workplace venue, school level, and contact counts
+`n_household`, `n_school`, `n_work`, `n_other`) and `contacts` (from, to,
+setting; each pair once, from < to). Other has no venues, so no venue column.
+Who a person contacts is only in `contacts`; `contacts_of(id, contacts,
+setting = NULL, people = NULL)` in `07_layers.R` looks it up (both columns),
+optionally joining the contacts' attributes. Note: inside data.table `[...]`,
+argument names that match columns (`setting`, `id`) mean the column, so the
+function copies them first.
+
 ## Keeping the two folders in step
 
 The R files here are copies. A change to the model in `network_K/` must be

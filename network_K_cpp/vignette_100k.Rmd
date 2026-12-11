@@ -395,8 +395,14 @@ the survey, although the Other matrix still matches.
 
 # Saving the population
 
-One row per person (age, age group, household, school and workplace venue,
-school level) and one row per contact (the two people and the setting).
+One row per person and one row per contact (the two people and the setting).
+
+The people table has a venue column for each setting that has venues
+(household, school, workplace; `NA` = not a member). Other has no venues, so
+there is no Other venue column; instead, every setting has a column with the
+person's number of contacts in it (`n_household`, `n_school`, `n_work`,
+`n_other`). The contacts themselves are in the contact table, with the
+setting.
 
 ```{r save, eval = params$save_output}
 people <- data.table(
@@ -406,9 +412,16 @@ people <- data.table(
   household    = pop$hh,
   school       = layers$School$venue_id,
   school_level = attr(layers$School$venue_id, "level")[layers$School$venue_id],
-  workplace    = layers$Work$venue_id
+  workplace    = layers$Work$venue_id,
+  n_household  = rowSums(realized_counts(layers$Household)),
+  n_school     = rowSums(realized_counts(layers$School)),
+  n_work       = rowSums(realized_counts(layers$Work)),
+  n_other      = rowSums(realized_counts(layers$Other))
 )
 attr(people$school, "level") <- NULL
+# each person's contacts add up to their contacts across settings
+stopifnot(sum(people[, n_household + n_school + n_work + n_other]) ==
+            2 * nrow(layer_edges(layers)))
 contacts <- layer_edges(layers)[, .(from, to, setting)]
 
 dir.create("network_K_cpp/output", showWarnings = FALSE)
@@ -420,6 +433,32 @@ saveRDS(list(people = people, contacts = contacts,
         out_file)
 c(file = out_file, people = nrow(people), contacts = nrow(contacts))
 head(people)
+```
+
+## Who does a person contact?
+
+The people table says who each person is; the contact table says who is
+connected to whom. `contacts_of()` (in `07_layers.R`) looks up a person's
+contacts, in one setting or all of them, and can join on the contacts' own
+attributes from the people table. Each contact is stored once, so the person
+can be in either the `from` or the `to` column; `contacts_of()` searches both.
+
+```{r contacts-of, eval = params$save_output}
+# person 1's Other contacts, with who they are
+contacts_of(1, contacts, setting = "Other", people = people)
+
+# all of person 1's contacts, every setting
+contacts_of(1, contacts, people = people)[
+  , .(id, contact_id, setting, age, household, school, workplace)]
+
+# a school-age child's school and work contacts
+kid <- people[!is.na(school) & age >= 6 & age <= 10, id][1]
+contacts_of(kid, contacts, setting = c("School", "Work"), people = people)[
+  , .(id, contact_id, setting, age, school, school_level)]
+
+# to reload later:
+#   pop <- readRDS(out_file)
+#   contacts_of(1, pop$contacts, setting = "Other", people = pop$people)
 ```
 
 # Session info
