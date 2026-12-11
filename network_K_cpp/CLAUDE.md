@@ -101,3 +101,11 @@ contact counts for both people. Reported in `11_run_venues.R` and the
 vignette (table + bar chart by age). At N 5,015: School 29.2%, Work 37.8%;
 by level 22-35%; by age, Work spillover is highest for children and 65+
 (the rare members), School for adults (staff).
+
+METHODS.md (2026-12-11, later): section 2 now explains the household fit in
+full (linearity of complete-household contacts, conditions, matrix form,
+objective with people-row weight 5 and ridge toward the survey mix, the
+quadprog formulation D / d, lambda table). Spillover: definition, how
+`spillover_summary()` counts it, results tables by setting and school level,
+figure by age (`fig_spillover_age.png`, from `14_methods_figures.R`), and a
+limitation. PDF is 16 pages.

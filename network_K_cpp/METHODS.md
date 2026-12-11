@@ -110,25 +110,98 @@ households are more likely to include a respondent, so each make-up's
 frequency is the sum of respondent weight divided by household size. This
 gives 771 distinct make-ups of 1 to 10 people.
 
-**Fitting how many of each make-up.** Let $y_t$ be the number of households
-of make-up $t$ per person, $m_t[g]$ its number of members in age group $g$, and
-$p_g$ the Census share of age group $g$. Two sets of conditions are imposed:
+**Why a fit is needed.** Using the survey's own make-up frequencies directly
+does not work: it gives a population whose age distribution is off by -33% to
++25% per age group compared with the Census, and a household matrix with
+correlation 0.982 to the target. Instead, the number of households of each
+make-up is chosen so that both are matched exactly.
+
+**The key property.** In a complete household, contacts are fully determined
+by who lives there: a household with $m[g]$ members in age group $g$ produces
+exactly $m[g]\,(m[h] - \mathbb{1}\{g = h\})$ contacts from people in $g$ to
+people in $h$ (each person in $g$ contacts every member of $h$ except
+themselves). So once the households are chosen, the household contact matrix
+is fixed; no sampling decides it. And because it is a sum over households, it
+is **linear** in how many households of each make-up there are.
+
+**Unknowns.** Let $y_t \ge 0$ be the number of households of make-up $t$ per
+person in the population ($t = 1, \dots, T$, $T = 771$), $m_t[g]$ the number
+of its members in age group $g$, and $p_g$ the Census share of age group $g$.
+
+**Conditions.** Per person in the population:
 
 $$\sum_t y_t \, m_t[g] = p_g \quad \text{for every } g \qquad \text{(people per age group)}$$
 
 $$\sum_t y_t \, m_t[g] \left( m_t[h] - \mathbb{1}\{g = h\} \right) = p_g \, C'_{hh}[g,h] \quad \text{for every } g, h \qquad \text{(household contacts)}$$
 
-The left side of the second condition is the number of household contacts
-per person that complete groups of make-up $t$ produce. Both are linear in
-$y$. The non-negative least-squares solution is found with quadratic
-programming (`quadprog`), with each row scaled by p_g, the people rows
-weighted 5 times more than the contact rows, and a small ridge penalty
-($\lambda = 10^{-5}$) pulling $y$ toward the survey's own make-up frequencies to
-choose among equally good solutions (`fit_households()`).
+The first says the households hold the right number of people of each age;
+the second that they produce the target number of household contacts
+between each pair of age groups ($C'_{hh}$ is the reciprocal household
+target, made reciprocal with the Census shares). Dividing each row by $p_g$
+puts both on the scale of the target itself: people rows equal 1 and contact
+rows equal $C'_{hh}[g,h]$, the mean contacts per person.
 
-With the Epistorm-Mix data an exact fit exists: 522 of the 771 make-ups are
-used; people per age group match the Census to within 0.1%; the fitted
-household matrix has a correlation of 1.000 with the target.
+In matrix form, with $A$ the $(K + K^2) \times T$ matrix of these
+coefficients ($K = 17$ people rows and $K^2 = 289$ contact rows) and $b$ the
+right-hand sides, the conditions are $A y = b$. Because the target and every
+complete household are reciprocal, the contact rows for $(g,h)$ and $(h,g)$
+carry the same information, so there are about $17 + 153 = 170$ independent
+conditions for 771 unknowns. There are therefore many exact solutions if any
+non-negative one exists, and a rule is needed to choose one.
+
+**Objective.** `fit_households()` solves
+
+$$\min_{y \ge 0} \; \lVert W (A y - b) \rVert^2 + \lambda \, \lVert (y - y^{0}) / s \rVert^2,$$
+
+where
+
+- $W$ weights the people rows 5 times more than the contact rows (the
+  population's age distribution should hold even if the contact fit cannot be
+  exact);
+- $y^{0}$ is the survey's own make-up frequencies, scaled to one person per
+  person ($y^{0}_t = f_t / \sum_u f_u \, n_u$, with $f_t$ the weighted
+  frequency and $n_u$ the household size), so among the many exact solutions
+  the one closest to the survey's household mix is chosen;
+- $s$ is the mean of $y^{0}$, so that the penalty is on a scale comparable to
+  the fit;
+- $\lambda = 10^{-5}$ (the function's default is $10^{-3}$; the scripts use
+  $10^{-5}$).
+
+This is a least-squares problem with non-negativity constraints. Writing
+$z = y / s$, it is the quadratic program
+
+$$\min_{z} \; \tfrac{1}{2} z^\top D z - d^\top z \quad \text{subject to } z \ge 0,
+\qquad D = s^2 A^\top W^2 A + \lambda I, \quad d = s A^\top W^2 b + \lambda z^{0},$$
+
+which is solved with `quadprog::solve.QP()` (Goldfarb-Idnani dual method), with
+the identity matrix as the constraint matrix ($z \ge 0$). The ridge term
+$\lambda I$ also makes $D$ positive definite, which `solve.QP()` requires; if
+$\lambda$ is set to 0 a tiny ridge ($10^{-8}$ times the mean diagonal of
+$D$) is used. The solution is $y = s z$.
+
+**Result.** With the Epistorm-Mix data an exact non-negative solution exists.
+How strongly the survey's own mix is preferred ($\lambda$) changes the fit
+only slightly:
+
+| $\lambda$ | Make-ups used (of 771) | People per age group, fit / Census | Household matrix: correlation with target | Max abs. difference |
+|---|---|---|---|---|
+| survey mix only (no fit) | 771 | 0.67-1.25 | 0.982 | |
+| 0 | 522 | 1.000 | 1.0000 | < 0.001 |
+| $10^{-5}$ (used) | 522 | 1.000 | 1.0000 | 0.002 |
+| $10^{-3}$ | 618 | 0.994-1.003 | 0.9956 | 0.038 |
+| $10^{-1}$ | 727 | 0.914-1.063 | 0.9752 | 0.186 |
+
+At $\lambda = 10^{-5}$, 522 make-ups have a positive count, the population's
+age distribution matches the Census, and the household contact matrix
+matches the target.
+
+**What the fit does and does not do.** The fit only re-weights household
+make-ups that occur in the survey; it does not invent new ones, so every
+simulated household has an age composition seen in at least one respondent's
+household (households of up to 12 people are used; the largest observed is
+10). It assumes that household members are daily contacts: the survey's
+household matrix is matched by choosing the household mix, not by dropping
+contacts within households.
 
 **Drawing households and people.** For a population of about N people, the
 number of households of each make-up is $N y_t$, rounded at random (floor plus a
@@ -254,6 +327,18 @@ children of neighbouring ages in different levels, because the survey's
 5-year age groups straddle level boundaries (for example, 10-15 spans
 elementary, middle and high school).
 
+**Quantifying spillover.** A contact is a spillover contact if its two
+people belong to different venues of the same setting. `spillover_summary()`
+(in `10_layer_report.R`) reports the share of spillover contacts:
+
+- per setting, as the share of the setting's contacts (edges);
+- per school level or per age group, counting each contact once for each of
+  its two people, so the share is that of the group members' own contacts.
+
+Spillover is not a model parameter: it is whatever the within-venue pass
+could not place, and it depends on venue sizes, membership and the age
+structure of the target matrix. Reporting it makes that leftover visible.
+
 ### No overlap between settings
 
 The settings are built in the order Household, School, Work, Other. A pair of
@@ -276,7 +361,8 @@ with the reciprocal target. Reported:
   absolute difference per cell;
 - a PASS flag: correlation >= 0.99 and >= 99% of slots filled;
 - clustering (global transitivity) of each setting's network;
-- share of school and work contacts made inside a venue;
+- spillover: the share of School and Work contacts made between different
+  venues, per setting, school level and age group;
 - household size distribution and age distribution vs survey and Census;
 - share of each age group with any contact in each setting, vs the survey.
 
@@ -311,10 +397,30 @@ schools (27 child care, 9 elementary, 4 middle, 3 high, 1 college) with
 | Total | 6.29 | 6.29 | 0.002 | PASS | 0.100 |
 
 All four settings and Total reproduce their reciprocal targets (correlation
-1.000, at least 99.8% of slots filled). 74% of school contacts and 60% of
-work contacts are made inside a venue; the rest are spillover. Household
-sizes and the share of each age group with any household, school or work
-contact match the survey.
+1.000, at least 99.8% of slots filled). Household sizes and the share of each
+age group with any household, school or work contact match the survey.
+
+**Spillover.** About a quarter of School contacts and two fifths of Work
+contacts are made between different venues:
+
+| Setting | Contacts | Inside a venue | Spillover | Spillover % |
+|---|---|---|---|---|
+| Household | 96,784 | 96,784 | 0 | 0.0 |
+| School | 47,717 | 35,152 | 12,565 | 26.3 |
+| Work | 76,270 | 45,866 | 30,404 | 39.9 |
+
+| School level | Contacts (per person) | Spillover % |
+|---|---|---|
+| Child care / preschool | 13,455 | 30.6 |
+| Elementary | 31,622 | 24.6 |
+| Middle | 16,856 | 31.0 |
+| High | 19,767 | 18.7 |
+| College | 13,734 | 31.6 |
+
+By age (figure below), Work spillover is highest for children and people over
+65: they are rare work members, so a workplace seldom contains the partners
+their targets call for. School spillover is highest for adults, the staff
+spread across levels, and lowest for school-age children.
 
 Figures are produced by `14_methods_figures.R` (same seed and settings as the
 vignette). The network pictures use a small population (622 people) built
@@ -340,6 +446,10 @@ the same way, so that individual venues are visible.
 
 ![Mean contacts per person by respondent age group, per setting: survey, reciprocal target and simulated.](figures/methods/fig_validation_rows.png)
 
+### Spillover by age
+
+![Share of each age group's School and Work contacts that are spillover (made with a member of a different venue of the same setting), N = 99,948.](figures/methods/fig_spillover_age.png)
+
 ### Who has contacts
 
 ![Share of each age group with any contact in each setting, survey vs simulated. School and Work match by construction of membership; Other has no membership step, so more simulated people have an Other contact.](figures/methods/fig_any_contact.png)
@@ -357,6 +467,11 @@ the same way, so that individual venues are visible.
 - **Other.** Other has no membership step, so more people have an Other
   contact (about 80%) than in the survey (about 45%), although the Other
   matrix matches.
+- **Spillover.** About 26% of School and 40% of Work contacts link
+  different venues. They are needed to reproduce the matrices with these
+  venue definitions, but random contacts with members of other venues may
+  not fit a contact definition of touching or an extended conversation on an
+  average day.
 - **Static, single-day network.** Contacts are one day's contacts, with no
   duration, frequency or change over time.
 - **Single seed.** Reported numbers are from one seed; results should be

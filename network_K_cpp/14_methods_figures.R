@@ -13,6 +13,7 @@
 #   fig_validation_rows.png   mean contacts by age, per setting
 #   fig_any_contact.png       share with any contact by age, per setting
 #   fig_population.png        age distribution and household sizes
+#   fig_spillover_age.png     % of School / Work contacts that are spillover, by age
 # The network pictures (fig_networks.png, fig_network_combined.png) come from
 # 12_plot_layers.R, which this script runs at the end.
 # =============================================================================
@@ -120,6 +121,17 @@ p_any <- ggplot(melt(any_tab, id.vars = c("setting", "grp"),
   labs(x = "Age group", y = "share with any contact", colour = NULL) +
   theme_bw() + small_axes + theme(legend.position = "bottom")
 save_png(p_any, "fig_any_contact.png", 13, 3.6)
+
+# spillover by age group (spillover_summary() in 10_layer_report.R)
+sp_age <- spillover_summary(layers, by = "age")[setting %in% c("School", "Work")]
+p_sp <- ggplot(sp_age, aes(age_group, spillover_pct, fill = setting)) +
+  geom_col(position = "dodge") +
+  labs(x = "Age group", y = "% of contacts that are spillover", fill = NULL) +
+  theme_bw() + small_axes + theme(legend.position = "bottom")
+save_png(p_sp, "fig_spillover_age.png", 10, 3.6)
+spill_tab   <- spillover_summary(layers)
+spill_level <- spillover_summary(layers, by = "level")
+print(spill_tab); print(spill_level)
 
 # population: ages and household sizes
 age_check <- data.table(grp = factor(lev, levels = lev),
