@@ -85,3 +85,19 @@ function copies them first.
 The R files here are copies. A change to the model in `network_K/` must be
 made here too (or the other way around), then `13_test_cpp_vs_r.R` rerun:
 it fails if the two versions build different networks.
+
+
+## Spillover share (2026-12-11)
+
+A container version (self-contained School/Work containers, no spillover)
+was tried and reverted at the user's request; the patch is not in the repo.
+The model is the committed spillover version (school levels, median work
+size 73, spillover pass).
+
+`spillover_summary(layers, by = "setting" | "age" | "level")` in
+`10_layer_report.R`: contacts between two different venues of the same
+setting. Per setting it counts edges; by age group or school level each
+contact counts for both people. Reported in `11_run_venues.R` and the
+vignette (table + bar chart by age). At N 5,015: School 29.2%, Work 37.8%;
+by level 22-35%; by age, Work spillover is highest for children and 65+
+(the rare members), School for adults (staff).

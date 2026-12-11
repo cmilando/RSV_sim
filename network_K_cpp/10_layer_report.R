@@ -164,3 +164,59 @@ plot_layers_network <- function(layers, main, layer_order = names(layers),
   legend("topleft", legend = layer_order, col = cols, lwd = 3, bty = "n")
   invisible(g)
 }
+
+# -----------------------------------------------------------------------------
+# SPILLOVER: share of contacts that link two DIFFERENT venues of the same
+# setting (filled in the second, cross-venue pass of build_venue_layers()).
+#
+#   spillover_summary(layers)                 one row per setting
+#   spillover_summary(layers, by = "age")     per setting and age group
+#   spillover_summary(layers, by = "level")   per setting and school level
+#                                             (settings whose venue ids carry
+#                                             a "level" attribute)
+#
+# Counted per contact (edge) for by = "setting"; for "age" and "level" each
+# contact counts once for each of its two people, so a person's share is the
+# share of THEIR contacts that are spillover. Settings without venues (Other)
+# are reported with NA.
+# -----------------------------------------------------------------------------
+spillover_summary <- function(layers, by = c("setting", "age", "level")) {
+  by <- match.arg(by)
+  rbindlist(lapply(names(layers), function(L) {
+    net <- layers[[L]]
+    v   <- net$venue_id
+    e   <- get_edges_K(net)
+    if (is.null(v)) {
+      if (by != "setting") return(NULL)
+      return(data.table(setting = L, contacts = nrow(e), inside = NA_integer_,
+                        spillover = NA_integer_, spillover_pct = NA_real_))
+    }
+    inside <- !is.na(v[e$from]) & !is.na(v[e$to]) & v[e$from] == v[e$to]
+
+    if (by == "setting") {
+      return(data.table(setting = L, contacts = nrow(e), inside = sum(inside),
+                        spillover = sum(!inside),
+                        spillover_pct = round(100 * mean(!inside), 1)))
+    }
+
+    # each contact counted for both of its people
+    ends <- data.table(person = c(e$from, e$to), spill = c(!inside, !inside))
+    if (by == "age") {
+      ends[, grp := factor(colnames(net$target)[net$group[person]],
+                           levels = colnames(net$target))]
+    } else {
+      lv <- attr(v, "level")
+      if (is.null(lv)) return(NULL)
+      ends[, grp := factor(lv[v[person]], levels = unique(lv))]  # system order
+    }
+    out <- ends[, .(contacts = .N, spillover = sum(spill)), by = grp]
+    if (by == "level") out[, grp := as.character(grp)][
+      , grp := factor(grp, levels = unique(lv))]
+    out[, `:=`(setting = L, inside = contacts - spillover,
+               spillover_pct = round(100 * spillover / contacts, 1))]
+    setnames(out, "grp", if (by == "age") "age_group" else "level")
+    setorderv(out, if (by == "age") "age_group" else "level")
+    setcolorder(out, c("setting", setdiff(names(out), "setting")))
+    out[]
+  }), fill = TRUE)
+}

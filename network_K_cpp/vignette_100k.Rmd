@@ -339,32 +339,33 @@ pl$scatter
 pl$rows
 ```
 
-## Venues
+## Venues and spillover
+
+Spillover contacts are those made between two different venues of the same
+setting (the second, cross-venue pass). `spillover_summary()` (in
+`10_layer_report.R`) counts them per setting, per school level, or per age
+group (each contact counted for both of its people).
 
 ```{r venues}
 venue_diag <- rbindlist(lapply(layer_order, function(L) {
-  net <- layers[[L]]
-  v <- net$venue_id
-  data.table(
-    setting = L,
-    venues  = if (is.null(v)) NA else uniqueN(v[!is.na(v)]),
-    members = if (is.null(v)) NA else sum(!is.na(v)),
-    share_contacts_inside_venue = if (is.null(v)) NA else
-      round(net$within_venue / sum(realized_counts(net)), 3))
+  v <- layers[[L]]$venue_id
+  data.table(setting = L,
+             venues  = if (is.null(v)) NA else uniqueN(v[!is.na(v)]),
+             members = if (is.null(v)) NA else sum(!is.na(v)))
 }))
-kable(venue_diag)
+kable(venue_diag[spillover_summary(layers), on = "setting"])
 
-sch  <- layers$School
-v    <- sch$venue_id
-vlev <- attr(v, "level")
-e    <- get_edges_K(sch)
-inside <- !is.na(v[e$from]) & v[e$from] == v[e$to]
-kable(rbindlist(lapply(SCHOOL_SYSTEM_US$level, function(l) {
-  mem <- which(!is.na(v) & vlev[v] == l)
-  touch <- e$from %in% mem | e$to %in% mem
-  data.table(level = l, members = length(mem), venues = uniqueN(v[mem]),
-             share_contacts_inside_venue = round(mean(inside[touch]), 3))
-})))
+kable(spillover_summary(layers, by = "level"))
+```
+
+```{r spillover-age, fig.width = 10, fig.height = 3.5}
+sp_age <- spillover_summary(layers, by = "age")[setting %in% c("School", "Work")]
+ggplot(sp_age, aes(age_group, spillover_pct, fill = setting)) +
+  geom_col(position = "dodge") +
+  labs(x = "Age group", y = "% of contacts that are spillover", fill = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 90, size = 6),
+        legend.position = "bottom")
 ```
 
 Share of each age group with any contact in each setting, survey vs

@@ -127,41 +127,21 @@ summ <- layer_table(layers, mats, pop$N_g, rho_boost, pass_cor, pass_fill)
 cat("\n######## validation: simulated vs target, per setting ########\n")
 print(summ)
 
-# venue diagnostics
+# venue diagnostics and spillover (spillover_summary() in 10_layer_report.R)
 venue_diag <- rbindlist(lapply(layer_order, function(L) {
-  net <- layers[[L]]
-  v <- net$venue_id
-  real <- sum(realized_counts(net))
-  data.table(
-    setting      = L,
-    venues       = if (is.null(v)) NA else uniqueN(v[!is.na(v)]),
-    members      = if (is.null(v)) NA else sum(!is.na(v)),
-    mean_venue_size_per_member = if (is.null(v)) NA else
-      round(mean(table(v)[as.character(v[!is.na(v)])]), 1),
-    share_within_venue = if (is.null(v)) NA else round(net$within_venue / real, 3)
-  )
+  v <- layers[[L]]$venue_id
+  data.table(setting = L,
+             venues  = if (is.null(v)) NA else uniqueN(v[!is.na(v)]),
+             members = if (is.null(v)) NA else sum(!is.na(v)))
 }))
-cat("\n######## venues ########\n")
-print(venue_diag)
-
-# school venues by level: members, venues, share of their contacts in-venue
-sch   <- layers$School
-v     <- sch$venue_id
-vlev  <- attr(v, "level")
-e_sch <- get_edges_K(sch)
-inside <- !is.na(v[e_sch$from]) & v[e_sch$from] == v[e_sch$to]
-school_levels <- rbindlist(lapply(SCHOOL_SYSTEM_US$level, function(l) {
-  mem <- which(!is.na(v) & vlev[v] == l)
-  touch <- e_sch$from %in% mem | e_sch$to %in% mem
-  data.table(level = l,
-             venue_size = SCHOOL_SYSTEM_US$venue_size[SCHOOL_SYSTEM_US$level == l],
-             members = length(mem),
-             venues = uniqueN(v[mem]),
-             contacts = sum(touch),
-             share_within_venue = round(mean(inside[touch]), 3))
-}))
-cat("\n######## school venues by level ########\n")
-print(school_levels)
+spill <- spillover_summary(layers)
+cat("\n######## venues and spillover (contacts between different venues) ########\n")
+print(venue_diag[spill, on = "setting"])
+cat("\n######## spillover by school level ########\n")
+print(spillover_summary(layers, by = "level"))
+cat("\n######## spillover by age group ########\n")
+print(dcast(spillover_summary(layers, by = "age"), age_group ~ setting,
+            value.var = "spillover_pct"))
 
 # share of each age group with any contact in the setting: survey vs sim
 any_tab <- rbindlist(lapply(layer_order, function(L) {
