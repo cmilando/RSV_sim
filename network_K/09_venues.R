@@ -24,6 +24,9 @@
 # SCHOOLS / WORKPLACES
 #   membership_probs()     share of each age group with any contact in the
 #                          setting (survey, weighted) -> who joins a venue
+#   assign_level_venues()  schools: members split by school-system level
+#                          (by single-year age; staff spread over levels),
+#                          then into venues of each level's size
 #   assign_venues()        members split into venues with sizes drawn from a
 #                          size-class distribution (NCES / BLS, venue_sizes.R)
 #   venue_targets()        per-member targets (target / membership share),
@@ -204,22 +207,72 @@ draw_venue_sizes <- function(n_needed, sizes, max_size) {
 #          "expected": exactly N_g * p_g members per age group (randomly
 #                      rounded), so the number of members, and with it the
 #                      number of contact slots, does not drift from target
-assign_venues <- function(pop, p_member, sizes, max_size = Inf,
-                          totals = "poisson") {
+select_members <- function(pop, p_member, totals = "poisson") {
   if (totals == "expected") {
-    ids <- unlist(lapply(seq_len(pop$K), function(g) {
+    unlist(lapply(seq_len(pop$K), function(g) {
       who <- which(pop$group == g)
       x <- length(who) * p_member[g]
       n <- min(length(who), floor(x) + rbinom(1, 1, x - floor(x)))
       who[sample.int(length(who), n)]
     }))
   } else {
-    ids <- which(rbinom(pop$N, 1, p_member[pop$group]) == 1)
+    which(rbinom(pop$N, 1, p_member[pop$group]) == 1)
   }
+}
+
+assign_venues <- function(pop, p_member, sizes, max_size = Inf,
+                          totals = "poisson") {
+  ids <- select_members(pop, p_member, totals)
   ids <- ids[sample.int(length(ids))]
   sz <- draw_venue_sizes(length(ids), sizes, max_size = min(max_size, length(ids)))
   venue <- rep(NA_integer_, pop$N)
   venue[ids] <- rep(seq_along(sz), sz)
+  venue
+}
+
+# -----------------------------------------------------------------------------
+# venues split by LEVEL of a school system (school_system_us.R or another
+# country's file). system: data.frame(level, age_min, age_max, venue_size).
+#   - members are chosen exactly as in assign_venues() (survey share with any
+#     school contact, by age group)
+#   - a member whose single-year age falls in a level's age range attends
+#     that level (child care, elementary, middle, high, college, ...)
+#   - members outside every age range (staff, e.g. teachers) are placed in a
+#     level at random, in proportion to that level's number of students
+#   - each level is split into venues of that level's venue_size
+# returns the venue id per person (NA = not a member), with the level of
+# each venue in attr(, "level")
+# -----------------------------------------------------------------------------
+assign_level_venues <- function(pop, p_member, system, totals = "poisson") {
+  ids <- select_members(pop, p_member, totals)
+  ids <- ids[sample.int(length(ids))]
+  age <- pop$age[ids]
+
+  lvl <- rep(NA_integer_, length(ids))
+  for (l in seq_len(nrow(system))) {
+    lvl[age >= system$age_min[l] & age <= system$age_max[l]] <- l
+  }
+  staff <- which(is.na(lvl))
+  if (length(staff)) {
+    n_students <- tabulate(lvl[!is.na(lvl)], nbins = nrow(system))
+    w <- if (sum(n_students) > 0) n_students else rep(1, nrow(system))
+    lvl[staff] <- sample.int(nrow(system), length(staff), replace = TRUE,
+                             prob = w)
+  }
+
+  venue <- rep(NA_integer_, pop$N)
+  venue_level <- character(0)
+  next_id <- 0L
+  for (l in seq_len(nrow(system))) {
+    who <- ids[lvl == l]
+    if (!length(who)) next
+    sz <- draw_venue_sizes(length(who), system$venue_size[l],
+                           max_size = length(who))
+    venue[who] <- next_id + rep(seq_along(sz), sz)
+    venue_level <- c(venue_level, rep(system$level[l], length(sz)))
+    next_id <- next_id + length(sz)
+  }
+  attr(venue, "level") <- venue_level
   venue
 }
 
@@ -260,8 +313,10 @@ build_venue_layers <- function(pop, D_list, rho_boost, ep, cut_fun,
       p_mem  <- NULL
     } else if (L %in% names(venue_spec)) {
       p_mem  <- membership_probs(ep, cut_fun, pop$lev, L)
-      venue  <- assign_venues(pop, p_mem, venue_spec[[L]]$sizes,
-                              venue_spec[[L]]$max_size, totals)
+      venue  <- if (!is.null(venue_spec[[L]]$system))
+        assign_level_venues(pop, p_mem, venue_spec[[L]]$system, totals) else
+        assign_venues(pop, p_mem, venue_spec[[L]]$sizes,
+                      venue_spec[[L]]$max_size, totals)
       target <- venue_targets(pop, venue, C_L, p_mem, totals)
     } else {
       target <- draw_targets_blocks(pop$group, C_L, totals)

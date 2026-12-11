@@ -37,6 +37,7 @@ source("network_K/07_layers.R")
 source("network_K/09_venues.R")
 source("network_K/10_layer_report.R")
 source("network_K/venue_sizes.R")
+source("network_K/school_system_us.R")   # school levels (edit for other countries)
 
 # -----------------------------------------------------------------------------
 # PARAMETERS
@@ -55,8 +56,11 @@ layer_order <- c("Household", "School", "Work", "Other")
 # the median student (SCHOOL_MEDIAN_SIZE, 658) and median worker
 # (WORK_MEDIAN_SIZE, 73). Alternatives: per-venue means (SCHOOL_MEAN_SIZE,
 # WORK_MEAN_SIZE) or the full distributions (SCHOOL_SIZES, WORK_SIZES).
-venue_spec <- list(School = list(sizes = SCHOOL_MEDIAN_SIZE, max_size = Inf),
-                   Work   = list(sizes = WORK_MEDIAN_SIZE,   max_size = Inf))
+# School: one set of venues per level of the school system
+# (school_system_us.R: child care, elementary, middle, high, college).
+# Work: one size for every workplace.
+venue_spec <- list(School = list(system = SCHOOL_SYSTEM_US),
+                   Work   = list(sizes = WORK_MEDIAN_SIZE, max_size = Inf))
 block_totals <- "expected"   # or "poisson"
 # spillover: slots a venue cannot fill are filled with members of OTHER
 # venues of the same setting. These can be read as contacts with people
@@ -139,6 +143,25 @@ venue_diag <- rbindlist(lapply(layer_order, function(L) {
 }))
 cat("\n######## venues ########\n")
 print(venue_diag)
+
+# school venues by level: members, venues, share of their contacts in-venue
+sch   <- layers$School
+v     <- sch$venue_id
+vlev  <- attr(v, "level")
+e_sch <- get_edges_K(sch)
+inside <- !is.na(v[e_sch$from]) & v[e_sch$from] == v[e_sch$to]
+school_levels <- rbindlist(lapply(SCHOOL_SYSTEM_US$level, function(l) {
+  mem <- which(!is.na(v) & vlev[v] == l)
+  touch <- e_sch$from %in% mem | e_sch$to %in% mem
+  data.table(level = l,
+             venue_size = SCHOOL_SYSTEM_US$venue_size[SCHOOL_SYSTEM_US$level == l],
+             members = length(mem),
+             venues = uniqueN(v[mem]),
+             contacts = sum(touch),
+             share_within_venue = round(mean(inside[touch]), 3))
+}))
+cat("\n######## school venues by level ########\n")
+print(school_levels)
 
 # share of each age group with any contact in the setting: survey vs sim
 any_tab <- rbindlist(lapply(layer_order, function(L) {

@@ -23,6 +23,8 @@ Run everything from the repo root.
 | `09_venues.R` | functions: household templates + fit + fill, membership by age, venue assignment, per-member targets, `build_venue_layers` (venues + spillover) |
 | `10_layer_report.R` | functions: `layer_matrices`, `layer_table`, `layer_long`, `layer_plots`, `plot_layers_network` (used by 08 and 11) |
 | `11_run_venues.R` | households + school/work venues + Other on one population, validated per setting; `figures/venues_*.pdf` |
+| `school_system_us.R` | US school levels (child care 0-4, elementary K-5 5-10, middle 6-8 11-13, high 9-12 14-17, college 18-22) with a venue size per level; copy and edit for another country |
+| `12_plot_layers.R` | igraph of each setting (and combined) for a small population; `figures/venues_layers_igraph.pdf` |
 | `venue_sizes.R` | NCES 2021-22 school enrollment classes, BLS QCEW Q1 2026 establishment classes (sources in file) |
 | `methods_text.md` | SMDM abstract methods draft |
 
@@ -155,8 +157,23 @@ Median venue sizes and expected membership (2026-12-11, later):
   workplace (or school) interacting with someone there: customers, clients,
   deliveries, visitors. Noted in 09_venues.R and 11_run_venues.R.
 
-Not done yet: membership for Other, epidemic runs, multiple seeds for the
-reported numbers.
+School system levels (2026-12-11, later):
+- `venue_spec$School$system` = a table (level, age_min, age_max, venue_size)
+  -> `assign_level_venues()`: members by single-year age into levels, staff
+  (ages outside every level) spread over levels by student counts, then
+  venues of each level's size. Child care / daycare is its own level.
+- US sizes (median student's school): elementary 508 and high 1402 from NCES
+  216.40 elementary and secondary/high enrollment columns; child care 75,
+  middle 658 (all-schools median) and college 5000 are PLACEHOLDERS.
+- Results (11, N 5015): every setting still PASS (School cor 1.000, max
+  |diff| 0.036). School contacts inside a venue fell to 71% (was 96% with one
+  school venue): the survey matrix uses 5-year age groups that straddle
+  level boundaries (e.g. 10-15 spans elementary, middle, high), so a share of
+  each child's age-group targets can only be met in another level's venue,
+  via spillover. Per level: 48-64% inside.
+
+Not done yet: real sizes for child care, middle and college; membership for
+Other; epidemic runs; multiple seeds for the reported numbers.
 
 ## What the project does
 
