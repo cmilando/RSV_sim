@@ -55,11 +55,13 @@ These three could be copied back to `network_K/` too.
 | File | What it is |
 |---|---|
 | `METHODS.md` | full write-up of the final method (data, targets, households, venues, sampler, spillover, validation, results at N 99,948, limitations, abstract paragraph) |
+| `14_methods_figures.R` | rebuilds the 100k population (vignette settings) and saves the METHODS figures to `figures/methods/`; runs `12_plot_layers.R` for the network pictures |
+| `15_render_methods.R` | renders `METHODS.md` to `METHODS.pdf` (xelatex, figures pinned in place by `methods_pdf_header.tex`) |
 | `sampler.cpp` | C++ sampler (`build_network_cpp`) |
 | `01_sampler.R` | R wrapper: `build_network()`, `as_boost_matrix()`, `get_edges_K()` |
 | `00_people.R`, `02_validate.R`, `06_epistorm.R`, `07_layers.R`, `09_venues.R`, `10_layer_report.R`, `venue_sizes.R`, `school_system_us.R` | copies of the `network_K/` files (paths changed; `09_venues.R` has the `split()` speed fix) |
 | `11_run_venues.R` | venue pipeline + validation (as in `network_K/`) |
-| `12_plot_layers.R` | igraph of each setting |
+| `12_plot_layers.R` | igraph of each setting (PDF, plus `figures/methods/fig_networks.png` and `fig_network_combined.png`) |
 | `13_test_cpp_vs_r.R` | identity tests C++ vs R, and timing |
 | `vignette_100k.Rmd` / `.html` | builds the Epistorm-Mix matrices, then a ~100,000-person population (households, school levels, work, other) and validates every setting; saves `output/population_<N>.rds` (people table + contact list). Render from the repo root: `rmarkdown::render("network_K_cpp/vignette_100k.Rmd")`; `params = list(n_people = 20000)` for a quick run |
 

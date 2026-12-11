@@ -122,30 +122,53 @@ draw_layer <- function(g, venue, title) {
            col = c("grey35", "red"), lty = c(1, 2), bty = "n", cex = 0.8)
 }
 
+draw_combined <- function() {
+  # combined: edges coloured by setting
+  g_all <- union_igraph(layers)
+  g_all <- delete_vertices(g_all, which(degree(g_all) == 0))
+  set_cols <- setNames(hcl.colors(length(layer_order), "Set 2"), layer_order)
+  set.seed(layout_seed)
+  plot(g_all, layout = layout_with_fr(g_all),
+       vertex.size = 2.8, vertex.label = NA, vertex.frame.color = NA,
+       vertex.color = band_cols[as.character(band[as.integer(V(g_all)$name)])],
+       edge.color = set_cols[E(g_all)$setting], edge.width = 0.8,
+       main = "All settings combined (edge colour = setting)")
+  legend("topleft", legend = band_labels, pt.bg = band_cols, pch = 21,
+         pt.cex = 1.4, bty = "n", title = "age", cex = 0.8)
+  legend("topright", legend = layer_order, col = set_cols, lwd = 3,
+         bty = "n", cex = 0.8)
+}
+
+draw_settings <- function() {
+  for (L in layer_order) {
+    net <- layers[[L]]
+    draw_layer(layer_graph(net), net$venue_id,
+               sprintf("%s (%d people in population)", L, pop$N))
+  }
+}
+
+# one page per setting + combined
 dir.create("network_K_cpp/figures", showWarnings = FALSE)
 pdf("network_K_cpp/figures/venues_layers_igraph.pdf", width = 10, height = 10)
 par(mar = c(1, 0, 3, 0))
-for (L in layer_order) {
-  net <- layers[[L]]
-  draw_layer(layer_graph(net), net$venue_id,
-             sprintf("%s (%d people in population)", L, pop$N))
-}
+draw_settings()
+draw_combined()
+dev.off()
 
-# combined: edges coloured by setting
-g_all <- union_igraph(layers)
-g_all <- delete_vertices(g_all, which(degree(g_all) == 0))
-set_cols <- setNames(hcl.colors(length(layer_order), "Set 2"), layer_order)
-set.seed(layout_seed)
-plot(g_all, layout = layout_with_fr(g_all),
-     vertex.size = 2.8, vertex.label = NA, vertex.frame.color = NA,
-     vertex.color = band_cols[as.character(band[as.integer(V(g_all)$name)])],
-     edge.color = set_cols[E(g_all)$setting], edge.width = 0.8,
-     main = "All settings combined (edge colour = setting)")
-legend("topleft", legend = band_labels, pt.bg = band_cols, pch = 21,
-       pt.cex = 1.4, bty = "n", title = "age", cex = 0.8)
-legend("topright", legend = layer_order, col = set_cols, lwd = 3, bty = "n",
-       cex = 0.8)
+# PNGs for METHODS.md: the four settings in a 2 x 2 grid, and the combined
+dir.create("network_K_cpp/figures/methods", recursive = TRUE,
+           showWarnings = FALSE)
+png("network_K_cpp/figures/methods/fig_networks.png", width = 12, height = 12,
+    units = "in", res = 200)
+par(mfrow = c(2, 2), mar = c(1.5, 0, 2.5, 0))
+draw_settings()
+dev.off()
+png("network_K_cpp/figures/methods/fig_network_combined.png", width = 8,
+    height = 8, units = "in", res = 200)
+par(mar = c(1, 0, 3, 0))
+draw_combined()
 dev.off()
 
 cat("Population", pop$N, "people;",
-    "plots: network_K_cpp/figures/venues_layers_igraph.pdf\n")
+    "plots: network_K_cpp/figures/venues_layers_igraph.pdf and",
+    "figures/methods/fig_networks.png, fig_network_combined.png\n")

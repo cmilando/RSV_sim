@@ -78,6 +78,8 @@ with all settings, and the four settings add up exactly to Total. This is the
 `age_matrix_s_fct` estimator of `02_EpistormMix.R` (`epistorm_fct_matrix()`);
 the code checks that it reproduces `02_EpistormMix.R`'s output exactly.
 
+![Epistorm-Mix contact matrices by setting: mean contacts a respondent of each age (x) reports with each contact age (y), square-root colour scale.](figures/methods/fig_survey_matrices.png)
+
 ### Reciprocity
 
 In a network every contact counts for both people, so for any two groups the
@@ -313,6 +315,34 @@ All four settings and Total reproduce their reciprocal targets (correlation
 work contacts are made inside a venue; the rest are spillover. Household
 sizes and the share of each age group with any household, school or work
 contact match the survey.
+
+Figures are produced by `14_methods_figures.R` (same seed and settings as the
+vignette). The network pictures use a small population (622 people) built
+the same way, so that individual venues are visible.
+
+### Population
+
+![Age distribution of the simulated population vs the 2024 Census (left), and the share of people by household size, simulated vs survey (household contacts + 1) (right).](figures/methods/fig_population.png)
+
+### Networks by setting
+
+![Contact network of each setting for a 622-person population. Vertices are coloured by age band; people with no contact in the setting are left out. In School and Work, grey edges are inside a venue and red dashed edges are spillover to another venue of the same setting. Households are separate complete groups; child care, elementary, middle, high school and college form separate clusters.](figures/methods/fig_networks.png)
+
+![All four settings combined for the same population; edge colour shows the setting.](figures/methods/fig_network_combined.png)
+
+### Contact matrices: survey, target, simulated
+
+![Contact matrices by setting (rows) for the survey, the reciprocal target, and the simulated population of 99,948 people (columns). Square-root colour scale.](figures/methods/fig_validation_heat.png)
+
+![Left: validation, simulated minus reciprocal target, per cell. Right: the reciprocity adjustment, target minus survey. Both on the same colour scale; nearly all of the difference between simulation and survey is the reciprocity adjustment.](figures/methods/fig_validation_diff.png)
+
+![Every cell of every setting's contact matrix: simulated vs reciprocal target. The dashed line is equality.](figures/methods/fig_validation_scatter.png)
+
+![Mean contacts per person by respondent age group, per setting: survey, reciprocal target and simulated.](figures/methods/fig_validation_rows.png)
+
+### Who has contacts
+
+![Share of each age group with any contact in each setting, survey vs simulated. School and Work match by construction of membership; Other has no membership step, so more simulated people have an Other contact.](figures/methods/fig_any_contact.png)
 
 ## 10. Limitations
 
