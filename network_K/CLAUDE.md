@@ -15,17 +15,36 @@ Run everything from the repo root.
 | `01_sampler.R` | `setContact`, `fill_person`, `set_contacts` (explicit stack, same order as recursion), `build_network`, `get_edges_K` |
 | `02_validate.R` | integrity checks, realized vs target matrix, degrees per group, clustering, `plot_network_K` |
 | `03_run.R` | driver: K = 4 build with no boost, global `rho_boost`, K x K `rho_boost`, and a sweep |
-| `04_test_reproduce.R` | K = 2 (M empty) vs the Z-only code in `06_runIt.R`: 30 runs, edge sets `identical()` |
+| `04_test_reproduce.R` | K = 2 (M empty) vs the Z-only code in `06_runIt.R`: 30 runs, edge sets `identical()`; side-by-side plots in `figures/reproduce_06_runIt.pdf` |
+| `05_validate_vs_epistorm.R` | `age_matrix_s_fct` method from `02_EpistormMix.R` as a function (checked equal to 02), network built from that matrix, same method applied to the simulated people, compared cell by cell; `figures/validate_vs_epistorm.pdf` |
+| `methods_text.md` | SMDM abstract methods draft |
 
 Decisions taken:
 - K comes from `age_breaks` (lower bounds, multiples of 5, up to 80), e.g.
   `c(0, 5, 20, 65)`. Source matrix is `Total-M-by5_80-df.csv` (17 five-year
   groups), collapsed with 2024 Census weights from `nc-est2024-agesex-res.csv`.
 - Z/M in the old code = two age groups (gen Z, millennials).
-- Targets are independent Poisson draws per person (capped at group size).
-  Reciprocity holds in expectation only, so some blocks finish under-filled
-  (e.g. 0-4 -> 5-19 at ~0.7 of target with K = 4, N = 1000). The per-block
-  edge-count draw (section 2 below) is the fix if needed.
+- Targets (default `"block"`, `draw_targets_blocks`): edges per pair of
+  groups E[g,h] ~ Poisson(N_g C[g,h]) (within group: Poisson(N_g C[g,g]/2)),
+  stubs spread uniformly over members, capped at group size. Slots g->h equal
+  h->g exactly; ~99.8-99.9% of slots fill. The old per-person Poisson draw
+  (`"person"`, `draw_targets`) left ~4-5% unfilled (0-4 -> 5-19 at ~0.7).
+- Epistorm comparison (Total, K = 17, N = 5000): the validation is simulated
+  vs TARGET (the reciprocal matrix from `symmetrize_C`), with PASS if
+  cor >= 0.99 and >= 99% of slots filled. Result: cor 0.997, mean |diff|
+  0.024 per cell, max 0.12, PASS at rho_boost 0/100/1000. Target vs raw survey
+  (mean 0.062, max 0.39) is the reciprocity adjustment, shown as context; it
+  does not shrink with N (checked at 2000 and 5000). Biggest case: 5-10s report
+  1.14 contacts with 10-15s, 10-15s report 0.35 back; target ~0.74.
+- `symmetrize_C` averages the two groups' accounts:
+  C'[g,h] = 0.5 (C[g,h] + C[h,g] N_h / N_g). Other rules (weighted, max, min)
+  are candidate structural-uncertainty scenarios.
+- `02_EpistormMix.R` bins are right-closed ([0,5], (5,10], ..., (80,120]);
+  `Total-M-by5_80-df.csv` is labelled 0-4, 5-9. `05_` uses the 02 cut.
+  02 sets `xenv = "Total"` then overwrites it with `"household"`, and later
+  overwrites `age_matrix_s_fct` with raw weighted sums (no `ncont`).
+- Per-setting validation (household, work, school) needs a separate network
+  per setting (multilayer); `setting` in `05_` only switches the input matrix.
 - Neighbor-of-neighbor counts are frozen per call (`freeze_nn = TRUE`) and
   counted across all groups. `rho_boost` is a scalar or a K x K matrix
   (row = chooser's group, column = group being chosen from).
@@ -41,7 +60,8 @@ RNG stream (`zPois` is drawn before `set.seed` in `04_network2.R`, and the seed
 is set once outside the 100-run loop). The sampler runs for K = 1, 2, 4, 8, 17 and
 N up to 5000 (a few seconds each).
 
-Not done yet: per-block edge-count targets, multilayer networks, epidemic runs.
+Not done yet: multilayer networks (one per setting), epidemic runs, multiple
+seeds for the reported numbers.
 
 ## What the project does
 

@@ -130,6 +130,58 @@ draw_targets <- function(group, C) {
 }
 
 # -----------------------------------------------------------------------------
+# Block targets: draw the number of EDGES per pair of groups, then hand out
+# the stubs, so total g->h slots equal total h->g slots exactly.
+#   g != h : E[g,h] ~ Pois(N_g * C[g,h])   (C should be reciprocal, so this
+#            equals N_h * C[h,g]); E stubs go to group g, E stubs to group h
+#   g == h : E[g,g] ~ Pois(N_g * C[g,g] / 2); 2E stubs go to group g
+# Stubs are spread uniformly at random over the members (multinomial), so a
+# person's count is ~Pois(C[g,h]) as in draw_targets(). Anyone above the cap
+# (group size, minus self within group) has the excess moved to members with
+# room.
+# -----------------------------------------------------------------------------
+spread_stubs <- function(n_stubs, n_people, cap) {
+  if (n_people == 0 || n_stubs == 0) return(integer(n_people))
+  n_stubs <- min(n_stubs, n_people * cap)
+  t <- tabulate(sample.int(n_people, n_stubs, replace = TRUE),
+                nbins = n_people)
+  excess <- sum(pmax(t - cap, 0))
+  t <- pmin(t, cap)
+  while (excess > 0) {
+    room <- which(t < cap)
+    k <- if (length(room) == 1) room else
+      sample(room, min(excess, length(room)))
+    t[k] <- t[k] + 1L
+    excess <- excess - length(k)
+  }
+  t
+}
+
+draw_targets_blocks <- function(group, C) {
+  K <- nrow(C)
+  N <- length(group)
+  N_g <- tabulate(group, nbins = K)
+  ids <- lapply(1:K, function(g) which(group == g))
+  target <- matrix(0L, N, K, dimnames = list(NULL, colnames(C)))
+
+  for (g in 1:K) for (h in g:K) {
+    if (N_g[g] == 0 || N_g[h] == 0) next
+    if (g == h) {
+      if (N_g[g] < 2) next
+      E <- rpois(1, N_g[g] * C[g, g] / 2)
+      E <- min(E, N_g[g] * (N_g[g] - 1) / 2)          # complete graph max
+      target[ids[[g]], g] <- spread_stubs(2 * E, N_g[g], N_g[g] - 1)
+    } else {
+      lam <- 0.5 * (N_g[g] * C[g, h] + N_g[h] * C[h, g])  # = N_g C[g,h] if reciprocal
+      E <- min(rpois(1, lam), N_g[g] * N_g[h])
+      target[ids[[g]], h] <- spread_stubs(E, N_g[g], N_g[h])
+      target[ids[[h]], g] <- spread_stubs(E, N_g[h], N_g[g])
+    }
+  }
+  target
+}
+
+# -----------------------------------------------------------------------------
 # network object
 #   net$people[[i]]  : environment with id, group, target (K), contacts (K list)
 #   net$remaining    : N x K open slots of person i toward group h

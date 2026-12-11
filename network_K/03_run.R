@@ -36,7 +36,7 @@ verbose       <- FALSE
 # -----------------------------------------------------------------------------
 make_network <- function(N, age_breaks, rho_boost, seed,
                          contact_scale = 1, rho_baseline = 1,
-                         symmetrize = TRUE,
+                         symmetrize = TRUE, targets = c("block", "person"),
                          person_order = "random", block_order = "random",
                          freeze_nn = TRUE, verbose = FALSE) {
   set.seed(seed)
@@ -47,7 +47,9 @@ make_network <- function(N, age_breaks, rho_boost, seed,
   C     <- if (symmetrize) symmetrize_C(C0, N_g) else C0
 
   group  <- sample(rep(seq_along(N_g), N_g))     # shuffled group labels
-  target <- draw_targets(group, C)
+  targets <- match.arg(targets)
+  target <- if (targets == "block") draw_targets_blocks(group, C) else
+    draw_targets(group, C)
 
   net <- build_people(group, target)
   build_network(net, rho_baseline = rho_baseline, rho_boost = rho_boost,
