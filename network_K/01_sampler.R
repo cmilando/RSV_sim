@@ -89,6 +89,16 @@ fill_person <- function(net, i, rho_baseline, rho_boost,
     ## STEPS 1-2: group-h candidates, not me, not already my contact
     cand <- setdiff(net$ids_in_group[[h]], c(i, p$contacts[[h]]))
 
+    ## (layers) not already my contact in another setting layer
+    if (!is.null(net$exclude)) cand <- setdiff(cand, net$exclude[[i]])
+
+    ## (venues) only people in my venue (household, school, workplace);
+    ## no venue (NA) means no candidates
+    if (!is.null(net$venue)) {
+      v <- net$venue[i]
+      cand <- if (is.na(v)) integer(0) else cand[which(net$venue[cand] == v)]
+    }
+
     ## STEP 3: drop anyone with no room left toward my group
     cand <- cand[net$remaining[cand, g] > 0]
 

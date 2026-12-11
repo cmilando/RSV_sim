@@ -17,6 +17,13 @@ Run everything from the repo root.
 | `03_run.R` | driver: K = 4 build with no boost, global `rho_boost`, K x K `rho_boost`, and a sweep |
 | `04_test_reproduce.R` | K = 2 (M empty) vs the Z-only code in `06_runIt.R`: 30 runs, edge sets `identical()`; side-by-side plots in `figures/reproduce_06_runIt.pdf` |
 | `05_validate_vs_epistorm.R` | `age_matrix_s_fct` method from `02_EpistormMix.R` as a function (checked equal to 02), network built from that matrix, same method applied to the simulated people, compared cell by cell; `figures/validate_vs_epistorm.pdf` |
+| `06_epistorm.R` | functions: `epistorm_fct_matrix` (02 method), `to_matrix`, Epistorm/Census loaders, `assign_ages`, `net_to_survey` (one net or a named list of layers) |
+| `07_layers.R` | functions: `setting_matrices`, `make_population`, `build_layers` (one layer per setting, no overlap), `layer_edges`, `layer_overlap`, `union_igraph` |
+| `08_run_layers.R` | builds Household/School/Work/Other layers on one population and validates each setting and Total against its reciprocal target; `figures/layers_*.pdf` |
+| `09_venues.R` | functions: household templates + fit + fill, membership by age, venue assignment, per-member targets, `build_venue_layers` (venues + spillover) |
+| `10_layer_report.R` | functions: `layer_matrices`, `layer_table`, `layer_long`, `layer_plots`, `plot_layers_network` (used by 08 and 11) |
+| `11_run_venues.R` | households + school/work venues + Other on one population, validated per setting; `figures/venues_*.pdf` |
+| `venue_sizes.R` | NCES 2021-22 school enrollment classes, BLS QCEW Q1 2026 establishment classes (sources in file) |
 | `methods_text.md` | SMDM abstract methods draft |
 
 Decisions taken:
@@ -60,8 +67,96 @@ RNG stream (`zPois` is drawn before `set.seed` in `04_network2.R`, and the seed
 is set once outside the 100-run loop). The sampler runs for K = 1, 2, 4, 8, 17 and
 N up to 5000 (a few seconds each).
 
-Not done yet: multilayer networks (one per setting), epidemic runs, multiple
-seeds for the reported numbers.
+Setting layers (added 2026-12-11):
+- Decisions: every setting uses the same sampler with its own Epistorm-Mix
+  matrix and its own rho_boost (household high); no pair is connected in more
+  than one setting. Layers are built in order Household, School, Work, Other;
+  each excludes pairs from earlier layers via `net$exclude` in `fill_person`
+  (NULL by default, so single-layer results are unchanged). Closure counts
+  shared contacts within the layer only.
+- Survey settings add up exactly to Total (checked), so the layer union is
+  validated against the Total target.
+- Results (N = 5000, K = 17, seed 12245, rho 1000/100/100/10): 99.8-99.9% of
+  slots filled per layer, 0 overlapping pairs, cor(sim, target) Household 0.980,
+  School 0.997, Work 0.992, Other 0.974, Total 0.994; mean |diff| 0.006-0.029.
+  Household and Other show CHECK only because cor < 0.99: their cells are small
+  and even, so Poisson noise lowers the correlation. A relative-error rule may
+  suit sparse layers better.
+- Largest cell gaps (e.g. School 15-20 x 15-20, -0.26) are noise in the
+  Poisson draw of block totals: drawn target 1.65-2.05 around 1.88 across
+  seeds; realized = drawn. Within-group cells are noisier (sd ~ sqrt(2C/N_g)).
+- Limitation: households barely cluster. Household transitivity is 0.02 at
+  rho 1000 and the same at 1e5 (0 at rho 0). Each person's household targets
+  are independent draws per age block, so the slots needed to close
+  parent-parent-child triangles rarely line up. Real households need the
+  "household cliques" approach (build households as complete groups whose age
+  mix fits the household matrix), which was deferred.
+
+Venues (added 2026-12-11): SETTING -> VENUE -> CLIQUE
+- The sampler takes `net$venue` (venue id per person, NA = none): candidates
+  must share the venue. NULL by default; single-layer results unchanged.
+- Validity = each setting's simulated matrix matches its target. Educators
+  are not special-cased (generalizability).
+- Households (special case, complete cliques): templates = each survey
+  respondent + ages of their Household contacts (all are "Person I live
+  with"); household frequency = weight / size. `fit_households` solves a
+  non-negative least squares (quadprog) for households per person of each of
+  771 compositions so that people per age group = Census and the clique
+  contact matrix = target household matrix; tiny pull (lambda 1e-5) toward
+  the survey mix. Exact fit possible (cor 1.000, 522 compositions used).
+  Households are drawn (randomized rounding) and filled; the population is
+  the household members (N ~ Npeople).
+- School/Work: membership by age = survey share with any contact in the
+  setting (floor 0.02); venues sized from NCES / BLS size classes; targets
+  per member = target / membership share, drawn once over all members (block
+  draw); sampler first within venue, then spillover across venues for what a
+  venue cannot hold. Drawing per venue capped slots in small workplaces and
+  lost ~1/3 of work contacts, hence the global draw.
+- Results (N 5015, 2256 households, seed 12245): Household cor 0.998
+  (transitivity 1.0), School 0.998, Work 0.983, Other 0.972, Total 0.996;
+  mean contacts within 0.07 of target in every setting; fill >= 99.3%.
+  Share within venue: School 97%, Work 75%. Household size distribution and
+  share with any household/school/work contact by age match the survey.
+- Open: Other has no membership step, so ~80% have an Other contact vs ~45%
+  in the survey (matrix still matches). Venue sizes are not scaled to N: with
+  ~1,450 workers one 1000+ workplace holds most of them (2 schools for 710
+  pupils); fine for the matrix, but structure needs larger N or a size cap.
+
+Block totals and venue sizes (2026-12-11, later):
+- `draw_targets_blocks(..., totals = "expected")`: each block's edge count is
+  its expected value, randomly rounded, instead of a Poisson draw. Removes
+  the block-total noise behind single off cells (School 15-20 x 15-20 was
+  1.61 vs 1.88; now 1.87). Function default stays "poisson" (03/05 outputs
+  unchanged); 08 and 11 use "expected".
+- 08 with expected totals: cor >= 0.9998 and max |diff| <= 0.019 in every
+  setting; all PASS.
+- Venue sizes: a single number gives every venue that size. 11 now uses the
+  per-venue means SCHOOL_MEAN_SIZE ~512 and WORK_MEAN_SIZE ~11.1
+  (venue_sizes.R). 11 results: all settings PASS, cor 0.998-1.000, max
+  |diff| <= 0.069. Within-venue share: School 92%, Work 23% (with the full
+  BLS distribution it was 75%: 11-person workplaces cannot hold each worker's
+  contacts with the right age groups, so most go to spillover).
+  The median worker is in a 50-99 establishment (BLS employment shares), an
+  alternative single size if more within-workplace structure is wanted.
+
+Median venue sizes and expected membership (2026-12-11, later):
+- 11 uses one size per venue = the venue size of the median PERSON:
+  SCHOOL_MEDIAN_SIZE 658 (median student, 600-699 class, NCES enrollment
+  shares) and WORK_MEDIAN_SIZE 73 (median worker, 50-99 class, BLS employment
+  shares), interpolated within the class (`median_person_size`).
+- With totals = "expected", venue membership is exactly N_g * p_g per age
+  group (randomly rounded) instead of a coin flip per person; the coin flip
+  had drawn ~3% too few workers (work 1.47 vs 1.52).
+- Results (N 5015, seed 12245): every setting PASS, cor 0.998-1.000, max
+  |diff| <= 0.042 (Household 0.030); mean contacts within 0.02 of target.
+  Within venue: School 96%, Work 60%.
+- Spillover meaning: contacts a venue cannot hold go to members of other
+  venues of the same setting. These can represent people outside the
+  workplace (or school) interacting with someone there: customers, clients,
+  deliveries, visitors. Noted in 09_venues.R and 11_run_venues.R.
+
+Not done yet: membership for Other, epidemic runs, multiple seeds for the
+reported numbers.
 
 ## What the project does
 

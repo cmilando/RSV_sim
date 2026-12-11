@@ -157,7 +157,17 @@ spread_stubs <- function(n_stubs, n_people, cap) {
   t
 }
 
-draw_targets_blocks <- function(group, C) {
+# totals = "poisson":  E ~ Poisson(expected)      (default, as before)
+#          "expected": E = expected, randomly rounded to an integer, so block
+#                      totals (and the realized matrix) do not wander from
+#                      the target by Poisson noise
+draw_block_total <- function(lam, totals) {
+  if (totals == "poisson") return(rpois(1, lam))
+  floor(lam) + rbinom(1, 1, lam - floor(lam))
+}
+
+draw_targets_blocks <- function(group, C, totals = c("poisson", "expected")) {
+  totals <- match.arg(totals)
   K <- nrow(C)
   N <- length(group)
   N_g <- tabulate(group, nbins = K)
@@ -168,12 +178,12 @@ draw_targets_blocks <- function(group, C) {
     if (N_g[g] == 0 || N_g[h] == 0) next
     if (g == h) {
       if (N_g[g] < 2) next
-      E <- rpois(1, N_g[g] * C[g, g] / 2)
+      E <- draw_block_total(N_g[g] * C[g, g] / 2, totals)
       E <- min(E, N_g[g] * (N_g[g] - 1) / 2)          # complete graph max
       target[ids[[g]], g] <- spread_stubs(2 * E, N_g[g], N_g[g] - 1)
     } else {
       lam <- 0.5 * (N_g[g] * C[g, h] + N_g[h] * C[h, g])  # = N_g C[g,h] if reciprocal
-      E <- min(rpois(1, lam), N_g[g] * N_g[h])
+      E <- min(draw_block_total(lam, totals), N_g[g] * N_g[h])
       target[ids[[g]], h] <- spread_stubs(E, N_g[g], N_g[h])
       target[ids[[h]], g] <- spread_stubs(E, N_g[h], N_g[g])
     }

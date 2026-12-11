@@ -64,46 +64,9 @@ cut_fun <- function(age_vec) cut(age_vec, breaks = cut_breaks,
                                  include.lowest = TRUE)
 
 # /////////////////////////////////////////////////////////////////////////////
-# 1. THE 02_EpistormMix.R METHOD AS A FUNCTION
+# 1. THE 02_EpistormMix.R METHOD: epistorm_fct_matrix() in 06_epistorm.R
 # /////////////////////////////////////////////////////////////////////////////
-# resp: resp_id, resp_age, weight
-# cont: resp_id, cont_age, cont_setting
-# returns long table: resp_grp, cont_grp, weighted_sum, n, ncont
-epistorm_fct_matrix <- function(resp, cont, cut_fun, setting = "Total") {
-  resp <- as.data.table(copy(resp))
-  cont <- as.data.table(copy(cont))
-
-  resp[, resp_grp := cut_fun(resp_age)]
-  n_fct <- resp[, .(n = sum(weight, na.rm = TRUE)), by = resp_grp]
-
-  cont[, cont_grp := cut_fun(cont_age)]
-  cont <- cont[!is.na(cont_setting) & !is.na(cont_age)]
-
-  m <- resp[cont, on = "resp_id"]
-  if (setting == "Total") {
-    m[, binary_col := 1]
-  } else {
-    m[, binary_col := as.numeric(tolower(cont_setting) == tolower(setting))]
-  }
-
-  grid <- setDT(expand.grid(resp_grp = levels(m$resp_grp),
-                            cont_grp = levels(m$cont_grp)))
-  s <- m[, .(weighted_sum = sum(weight * binary_col, na.rm = TRUE)),
-         by = .(cont_grp, resp_grp)]
-  s <- s[grid, on = c("cont_grp", "resp_grp")]
-  s[is.na(weighted_sum), weighted_sum := 0]
-  s <- s[n_fct, on = "resp_grp"]
-  s[, ncont := weighted_sum / n]
-  s[]
-}
-
-# long table -> K x K matrix (rows = respondent group, cols = contact group)
-to_matrix <- function(s, lev) {
-  M <- matrix(0, length(lev), length(lev), dimnames = list(lev, lev))
-  M[cbind(match(as.character(s$resp_grp), lev),
-          match(as.character(s$cont_grp), lev))] <- s$ncont
-  M
-}
+source("network_K/06_epistorm.R")
 
 # -----------------------------------------------------------------------------
 # 1a. data matrix
@@ -146,12 +109,8 @@ if (check_vs_02 && identical(cut_breaks, c(seq(0, 80, by = 5), 120))) {
 # /////////////////////////////////////////////////////////////////////////////
 # 2. BUILD: population with single-year ages, targets from the data matrix
 # /////////////////////////////////////////////////////////////////////////////
-census <- read.csv("nc-est2024-agesex-res.csv")
-census <- census[census$SEX == 0 & census$AGE < 999, c("AGE", "POPESTIMATE2024")]
-census$grp <- as.integer(cut_fun(census$AGE))
-
-props <- tapply(census$POPESTIMATE2024, census$grp, sum)
-props <- setNames(as.numeric(props / sum(props)), lev)
+census <- census_by_cut(cut_fun)
+props  <- cut_props(census, lev)
 
 make_sim <- function(N, rho_boost, seed, targets = c("block", "person")) {
   targets <- match.arg(targets)
@@ -160,14 +119,7 @@ make_sim <- function(N, rho_boost, seed, targets = c("block", "person")) {
   C     <- symmetrize_C(D, N_g)                 # reciprocity for sim sizes
   group <- sample(rep(seq_len(K), N_g))
 
-  # single-year age within the group, Census-weighted
-  age <- integer(N)
-  for (g in seq_len(K)) {
-    cg <- census[census$grp == g, ]
-    who <- which(group == g)
-    age[who] <- cg$AGE[sample.int(nrow(cg), length(who), replace = TRUE,
-                                  prob = cg$POPESTIMATE2024)]
-  }
+  age   <- assign_ages(group, census, K)   # single-year age, Census-weighted
 
   # "block": edges per pair of groups, so both sides ask for the same number
   # "person": independent Poisson per person (leaves ~5% of slots unfilled)
@@ -181,16 +133,7 @@ make_sim <- function(N, rho_boost, seed, targets = c("block", "person")) {
   net
 }
 
-# network -> survey-style tables (each person reports all their contacts)
-net_to_survey <- function(net) {
-  resp <- data.table(resp_id = seq_len(net$N), resp_age = net$age, weight = 1)
-  cont <- rbindlist(lapply(net$people, function(p) {
-    js <- unlist(p$contacts)
-    if (length(js) == 0) return(NULL)
-    data.table(resp_id = p$id, cont_age = net$age[js], cont_setting = "sim")
-  }))
-  list(resp = resp, cont = cont)
-}
+# net_to_survey() is in 06_epistorm.R
 
 # /////////////////////////////////////////////////////////////////////////////
 # 3-4. SIMULATE, APPLY THE METHOD, COMPARE
@@ -207,7 +150,7 @@ methods_run <- unique(c(targets_method, if (compare_person) "person"))
 for (tm in methods_run) for (rb in rho_set) {
   net <- make_sim(Npeople, rb, seed, targets = tm)
   check_integrity(net)
-  sv  <- net_to_survey(net)
+  sv  <- net_to_survey(net, net$age)
   S   <- to_matrix(epistorm_fct_matrix(sv$resp, sv$cont, cut_fun, "Total"), lev)
   Cm  <- net$C
   cl  <- clustering_summary(net, max_clique = FALSE)
