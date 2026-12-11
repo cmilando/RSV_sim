@@ -44,16 +44,58 @@
 
 # -----------------------------------------------------------------------------
 # HOUSEHOLDS
+#
+# Households are complete groups: every member is a contact of every other
+# member. The household contact matrix is therefore fixed by WHICH households
+# exist (their age make-up), and nothing is left to the sampler. The three
+# steps are:
+#   1. household_templates(): the household make-ups seen in the survey
+#   2. fit_households():      how many households of each make-up (per
+#                             person) so the population's ages and the
+#                             household contact matrix both hit their targets
+#   3. households_population(): draw that many households and fill them with
+#                             people
+# 16_validate_households.R checks each step.
+# -----------------------------------------------------------------------------
+
+# -----------------------------------------------------------------------------
+# household_templates(): household make-ups from the survey
+#
+# Each respondent's household is reconstructed as the respondent plus the
+# ages of the contacts they report in the Household setting (all recorded as
+# "Person [My Child Lives/I Live] With"). A make-up ("template") is the count
+# of members in each age group, e.g. two people aged (30,35] and one aged
+# (5,10] -> a K-vector with 2 and 1 in those positions.
+#
+# Frequencies: a household of size n has n chances to contain a respondent,
+# so the survey over-represents large households. Each respondent therefore
+# contributes weight / n (survey weight divided by household size) to its
+# make-up's frequency, which estimates how common each make-up is among
+# HOUSEHOLDS (not among people).
+#
+# ep:       load_epistorm() output (resp, cont)
+# cut_fun:  age grouping (make_cut_fun()); lev: its group labels
+# max_size: households larger than this are dropped. In Epistorm-Mix one
+#           respondent reports a 16-person household (15 household contacts,
+#           0.08% of the survey weight); the default 12 drops it, and the
+#           largest make-up kept has 10 people
+# returns   M    T x K matrix, one row per distinct make-up
+#           size members per make-up (rowSums(M))
+#           freq household-level frequency of each make-up (sums to 1)
 # -----------------------------------------------------------------------------
 household_templates <- function(ep, cut_fun, lev, max_size = 12) {
   K <- length(lev)
   resp <- as.data.table(ep$resp)
+  # household contacts with a known age (a member with no age cannot be placed
+  # in an age group and is left out of the make-up)
   cont <- as.data.table(ep$cont)[cont_setting == "Household" & !is.na(cont_age)]
 
   resp[, g := as.integer(cut_fun(resp_age))]
   cont[, g := as.integer(cut_fun(cont_age))]
 
+  # members of each respondent's household: the respondent + their contacts
   members <- rbind(resp[, .(resp_id, g)], cont[, .(resp_id, g)])
+  # count members per age group -> one K-vector per respondent
   comp <- members[, .(g = list(tabulate(g, nbins = K))), by = resp_id]
   comp <- comp[resp[, .(resp_id, weight)], on = "resp_id"]
 
@@ -65,6 +107,8 @@ household_templates <- function(ep, cut_fun, lev, max_size = 12) {
   # household-level frequency
   w_hh <- comp$weight[keep] / size
 
+  # collapse identical make-ups: one row per distinct composition, frequency
+  # = sum of weight / size over the respondents who have it
   comp_key <- apply(M, 1, paste, collapse = ",")
   agg <- data.table(comp_key = comp_key, w = w_hh)[, .(freq = sum(w)), by = comp_key]
   Mt <- do.call(rbind, lapply(strsplit(agg$comp_key, ","), as.integer))
@@ -72,32 +116,81 @@ household_templates <- function(ep, cut_fun, lev, max_size = 12) {
   list(M = Mt, size = rowSums(Mt), freq = agg$freq / sum(agg$freq))
 }
 
-# contacts g->h inside a complete household with composition m
+# -----------------------------------------------------------------------------
+# clique_contacts(m): the K x K contact counts of ONE complete household with
+# make-up m (members per age group).
+#   entry [g, h] = number of (person in g, contact in h) pairs
+#                = m[g] * m[h]          for g != h
+#                = m[g] * (m[g] - 1)    for g == h (nobody contacts themself)
+# Example: m = 2 adults + 1 child -> adult-adult 2 (each adult has 1 adult
+# contact), adult-child 2, child-adult 2, child-child 0.
+# Summed over households and divided by the number of people in g, this is
+# the household contact matrix (mean contacts of a g-person with h).
+# -----------------------------------------------------------------------------
 clique_contacts <- function(m) {
   outer(m, m) - diag(m, nrow = length(m))
 }
 
 # -----------------------------------------------------------------------------
-# props:  population share per age group (Census)
-# C_hh:   target household matrix (reciprocal for these shares)
-# lambda: pull toward the survey composition mix (0 = pure fit)
-# w_people: weight of the "people per age group" rows vs the matrix rows
-# returns households per person for each template (y), and fit diagnostics
+# fit_households(): how many households of each make-up
+#
+# Unknowns: y[t] >= 0, households of make-up t PER PERSON in the population.
+# Conditions (both linear in y):
+#   people per age group:  sum_t y[t] M[t, g]                  = props[g]
+#   household contacts:    sum_t y[t] clique_contacts(M[t,])[g,h]
+#                                                              = props[g] C_hh[g,h]
+# Each row is divided by props[g], so people rows equal 1 and contact rows
+# equal C_hh[g, h] (mean household contacts of a g-person with h).
+# With A the stacked coefficients and b the right-hand sides:
+#
+#   minimise  || W (A y - b) ||^2  +  lambda || (y - y0) / s ||^2,  y >= 0
+#
+#   W:  people rows x w_people (the age distribution should hold even if the
+#       contact rows cannot all be met exactly)
+#   y0: the survey's own make-up frequencies, scaled to one person per person
+#       (y0[t] = freq[t] / sum(freq * size)); among the many exact solutions
+#       the ridge picks the one closest to the survey's household mix
+#   s:  mean(y0), so the unknowns z = y / s are of order 1
+#
+# In z this is the quadratic program solved by quadprog::solve.QP():
+#   minimise  1/2 z' D z - d' z   subject to  z >= 0
+#   D = (A s)' (A s) + lambda I,   d = (A s)' b + lambda z0
+# (expanding the objective above gives 2 x this, plus a constant).
+# solve.QP() needs D positive definite; the ridge guarantees it. With
+# lambda = 0 a tiny ridge (1e-8 x mean diagonal) is used instead.
+#
+# tmpl:     household_templates() output
+# props:    Census share per age group (cut_props())
+# C_hh:     target household matrix, made reciprocal for props
+#           (symmetrize_C(D_household, props))
+# lambda:   pull toward the survey's make-up mix (0 = pure fit). The scripts
+#           use 1e-5, which fits exactly; larger values trade fit for
+#           closeness to the survey mix.
+# w_people: weight of the people rows relative to the contact rows
+# keep_qp:  also return the quadratic program (A, b, D, d, z, z0, s, ...) so
+#           16_validate_households.R can check the solution
+# returns   y            households per person of each make-up
+#           people_fit   fitted people per age group / Census (1 = exact)
+#           C_fit        fitted household contact matrix
+#           n_types_used make-ups with y > 1e-9
 # -----------------------------------------------------------------------------
-fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5) {
+fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5,
+                           keep_qp = FALSE) {
   M <- tmpl$M
   T_ <- nrow(M); K <- ncol(M)
 
   # rows: K people rows + K*K contact rows, each divided by props_g
   A_p <- t(M) / props                            # K x T, target 1
   b_p <- rep(1, K)
+  # contact rows: column t = clique_contacts of make-up t, flattened
+  # column-major, so row (g, h) is at position g + (h - 1) K
   A_c <- matrix(0, K * K, T_)
   for (t in seq_len(T_)) A_c[, t] <- as.vector(clique_contacts(M[t, ]))
   rowg <- rep(seq_len(K), times = K)             # as.vector is column-major
-  A_c <- A_c / props[rowg]
+  A_c <- A_c / props[rowg]                       # divide row (g, h) by props_g
   b_c <- as.vector(C_hh)
 
-  A <- rbind(w_people * A_p, A_c)
+  A <- rbind(w_people * A_p, A_c)                # W applied to the people rows
   b <- c(w_people * b_p, b_c)
 
   # prior: survey composition mix, scaled to one person per person
@@ -110,29 +203,55 @@ fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5) {
   lam_eff <- max(lambda, 1e-8 * mean(diag(crossprod(As))))
   D <- crossprod(As) + lam_eff * diag(T_)
   d <- as.vector(crossprod(As, b)) + lam_eff * z0
+  # constraints: Amat' z >= bvec, i.e. I z >= 0
   sol <- quadprog::solve.QP(Dmat = D, dvec = d, Amat = diag(T_),
                             bvec = rep(0, T_))
-  z <- pmax(sol$solution, 0)
+  z <- pmax(sol$solution, 0)                     # clear round-off negatives
   y <- z * s
 
+  # fitted margins, recomputed from y
   fit_people  <- as.vector(t(M) %*% y)           # people per person, by group
   fit_C <- matrix(0, K, K)
   for (t in which(y > 0)) fit_C <- fit_C + y[t] * clique_contacts(M[t, ])
   fit_C <- fit_C / props
-  list(y = y, people_fit = fit_people / props, C_fit = fit_C,
-       n_types_used = sum(y * 1e6 > 1e-3))
+  out <- list(y = y, people_fit = fit_people / props, C_fit = fit_C,
+              n_types_used = sum(y * 1e6 > 1e-3))
+  if (keep_qp) {
+    out$qp <- list(A = A, b = b, D = D, d = d, z = z, z0 = z0, y0 = y0,
+                   s = s, lambda = lambda, lambda_eff = lam_eff,
+                   w_people = w_people, value = sol$value)
+  }
+  out
 }
 
 # -----------------------------------------------------------------------------
-# draw integer households (randomized rounding of N * y), fill with people.
-# The population size is whatever the households add up to (close to N).
+# households_population(): draw the households and fill them with people
+#
+# N y[t] households of make-up t are needed for about N people. These are
+# rounded to whole households at random (floor, plus 1 with probability
+# equal to the fraction), so the expected number of each make-up is exactly
+# N y[t]. The households are then filled with new people of the required age
+# groups; each person gets a single-year age within their group from the
+# Census (assign_ages()). The population is the people in these households,
+# so its size is close to, not exactly, N.
+#
+# returns   N          people in the population
+#           group, age age group and single-year age per person
+#           hh         household id per person
+#           hh_target  N x K household targets: the other members of the
+#                      person's household in each age group (used as the
+#                      sampler's targets, which with the household as venue
+#                      makes every household a complete group)
+#           hh_sizes   size of each household
+#           hh_type    make-up (row of tmpl$M) of each household
 # -----------------------------------------------------------------------------
 households_population <- function(N, tmpl, y, census, lev) {
   K <- length(lev)
   x <- N * y
+  # randomized rounding: E[n_hh] = N y exactly
   n_hh <- floor(x) + rbinom(length(x), 1, x - floor(x))
   types <- rep(seq_along(n_hh), n_hh)
-  types <- types[sample.int(length(types))]
+  types <- types[sample.int(length(types))]      # random household order
 
   comps <- tmpl$M[types, , drop = FALSE]
   sizes <- rowSums(comps)
@@ -156,7 +275,7 @@ households_population <- function(N, tmpl, y, census, lev) {
     if (length(who) < 2) next
     m <- comps[k, ]
     for (i in who) {
-      ti <- m; ti[group[i]] <- ti[group[i]] - 1L
+      ti <- m; ti[group[i]] <- ti[group[i]] - 1L   # everyone but me
       target[i, ] <- ti
     }
   }
@@ -164,7 +283,7 @@ households_population <- function(N, tmpl, y, census, lev) {
   list(N = Ntot, K = K, lev = lev,
        N_g = setNames(tabulate(group, nbins = K), lev),
        group = group, age = age, hh = hh, hh_target = target,
-       hh_sizes = sizes)
+       hh_sizes = sizes, hh_type = types)
 }
 
 # -----------------------------------------------------------------------------

@@ -9,6 +9,9 @@
 #   - vertices coloured by age group (4 broad bands for readability)
 #   - edges inside a venue (household / school / workplace) in dark grey,
 #     spillover edges (to another venue of the same setting) in red, dashed
+#   - School and Work: each venue in its own cell of a grid, with a shaded
+#     outline (coloured by school level) and a label; cells scale with
+#     venue size, and spillover edges run between the cells
 #   - people with no contact in that setting are left out
 # Output: figures/venues_layers_igraph.pdf
 # =============================================================================
@@ -76,7 +79,49 @@ layer_graph <- function(net) {
                         vertices = data.frame(name = seq_len(net$N)))
 }
 
-draw_layer <- function(g, venue, title) {
+# -----------------------------------------------------------------------------
+# Layout that keeps venues apart: each venue gets its own cell in a grid
+# (ordered by school level, then venue id), laid out from its within-venue
+# edges only; cells are scaled by venue size. Returns coordinates in
+# [-1, 1] plus the cell centres and labels for drawing.
+# -----------------------------------------------------------------------------
+venue_layout <- function(g, inside, vv, lv = NULL) {
+  g_in <- delete_edges(g, which(!inside))
+  us <- unique(vv)
+  ord_key <- if (is.null(lv)) us else
+    order(match(lv[us], unique(lv)), us)
+  us <- if (is.null(lv)) sort(us) else us[ord_key]
+  n  <- length(us)
+  nc <- ceiling(sqrt(n)); nr <- ceiling(n / nc)
+  sizes <- as.integer(table(factor(vv, levels = us)))
+  lay <- matrix(0, vcount(g), 2)
+  centres <- matrix(0, n, 2)
+  for (k in seq_len(n)) {
+    idx <- which(vv == us[k])
+    cx <- (k - 1) %% nc; cy <- nr - 1 - (k - 1) %/% nc
+    centres[k, ] <- c(cx, cy)
+    r <- 0.42 * sqrt(sizes[k] / max(sizes))          # cell radius by size
+    if (length(idx) == 1) { lay[idx, ] <- c(cx, cy); next }
+    sub <- induced_subgraph(g_in, idx)
+    set.seed(layout_seed)
+    l <- layout_with_fr(sub)
+    l <- sweep(l, 2, colMeans(l))
+    l <- l / max(abs(l)) * r
+    lay[idx, ] <- sweep(l, 2, c(cx, cy), "+")
+  }
+  # map the grid to [-1, 1] on both axes
+  rng_x <- c(-0.5, nc - 0.5); rng_y <- c(-0.5, nr - 0.5)
+  to1 <- function(x, r) 2 * (x - r[1]) / diff(r) - 1
+  lay[, 1] <- to1(lay[, 1], rng_x); lay[, 2] <- to1(lay[, 2], rng_y)
+  centres[, 1] <- to1(centres[, 1], rng_x)
+  centres[, 2] <- to1(centres[, 2], rng_y)
+  lab <- if (is.null(lv)) paste("venue", us) else
+    paste0(lv[us], " #", us)
+  list(layout = lay, venues = us, centres = centres, labels = lab,
+       half_cell = 1 / nr)
+}
+
+draw_layer <- function(g, venue, title, separate_venues = FALSE) {
   g <- delete_vertices(g, which(degree(g) == 0))
   ids <- as.integer(V(g)$name)
 
@@ -85,16 +130,39 @@ draw_layer <- function(g, venue, title) {
   inside <- if (is.null(venue)) rep(TRUE, ecount(g)) else
     !is.na(venue[a]) & !is.na(venue[b]) & venue[a] == venue[b]
 
-  set.seed(layout_seed)
-  lay <- layout_with_fr(g)
-
-  plot(g, layout = lay,
-       vertex.size = 2.8, vertex.label = NA, vertex.frame.color = NA,
-       vertex.color = band_cols[as.character(band[ids])],
-       edge.color = ifelse(inside, "grey35", "red"),
-       edge.lty = ifelse(inside, 1, 2),
-       edge.width = ifelse(inside, 0.8, 0.8),
-       main = title)
+  if (separate_venues && !is.null(venue)) {
+    # one cell per venue, a shaded outline around each, labelled
+    lv <- attr(venue, "level")
+    vl <- venue_layout(g, inside, venue[ids], lv)
+    groups <- lapply(vl$venues, function(u) which(venue[ids] == u))
+    lvl_cols <- if (is.null(lv)) rep("grey60", length(vl$venues)) else {
+      pal <- setNames(hcl.colors(length(unique(lv)), "Pastel 1"), unique(lv))
+      pal[lv[vl$venues]]
+    }
+    plot(g, layout = vl$layout, rescale = FALSE,
+         xlim = c(-1, 1), ylim = c(-1.05, 1.05),
+         vertex.size = 2.2, vertex.label = NA, vertex.frame.color = NA,
+         vertex.color = band_cols[as.character(band[ids])],
+         edge.color = ifelse(inside, "grey35", adjustcolor("red", 0.45)),
+         edge.lty = ifelse(inside, 1, 2),
+         edge.width = ifelse(inside, 0.7, 0.6),
+         mark.groups = groups, mark.shape = 1, mark.expand = 6,
+         mark.col = adjustcolor(lvl_cols, 0.35),
+         mark.border = adjustcolor(lvl_cols, 0.9),
+         main = title)
+    text(vl$centres[, 1], vl$centres[, 2] + 0.92 * vl$half_cell,
+         vl$labels, cex = 0.55, col = "grey20")
+  } else {
+    set.seed(layout_seed)
+    lay <- layout_with_fr(g)
+    plot(g, layout = lay,
+         vertex.size = 2.8, vertex.label = NA, vertex.frame.color = NA,
+         vertex.color = band_cols[as.character(band[ids])],
+         edge.color = ifelse(inside, "grey35", "red"),
+         edge.lty = ifelse(inside, 1, 2),
+         edge.width = ifelse(inside, 0.8, 0.8),
+         main = title)
+  }
 
   n_v <- if (is.null(venue)) NA else length(unique(venue[!is.na(venue)]))
   lv  <- attr(venue, "level")
@@ -104,9 +172,14 @@ draw_layer <- function(g, venue, title) {
     tab  <- table(factor(lv[used], levels = unique(lv)))
     nv   <- tapply(unique(used), factor(lv[unique(used)], levels = unique(lv)),
                    length)
-    mtext(paste(sprintf("%s: %d venue(s), %d members", names(tab),
-                        as.integer(nv), as.integer(tab)), collapse = "   "),
-          side = 1, line = 0, cex = 0.65)
+    # one entry per level, wrapped onto as many lines as needed
+    txt <- sprintf("%s: %d venue(s), %d members", names(tab),
+                   as.integer(nv), as.integer(tab))
+    per_line <- 3
+    lines_ <- split(txt, ceiling(seq_along(txt) / per_line))
+    for (k in seq_along(lines_))
+      mtext(paste(lines_[[k]], collapse = "   "), side = 1,
+            line = k - 1, cex = 0.6)
   }
   sub <- sprintf("%d people with a contact, %d edges%s%s",
                  vcount(g), ecount(g),
@@ -117,7 +190,7 @@ draw_layer <- function(g, venue, title) {
   mtext(sub, side = 1, line = -1, cex = 0.8)
   legend("topleft", legend = band_labels, pt.bg = band_cols, pch = 21,
          pt.cex = 1.4, bty = "n", title = "age", cex = 0.8)
-  if (!is.null(venue))
+  if (!is.null(venue) && any(!inside))
     legend("topright", legend = c("inside venue", "spillover (other venue)"),
            col = c("grey35", "red"), lty = c(1, 2), bty = "n", cex = 0.8)
 }
@@ -143,14 +216,15 @@ draw_settings <- function() {
   for (L in layer_order) {
     net <- layers[[L]]
     draw_layer(layer_graph(net), net$venue_id,
-               sprintf("%s (%d people in population)", L, pop$N))
+               sprintf("%s (%d people in population)", L, pop$N),
+               separate_venues = L %in% c("School", "Work"))
   }
 }
 
 # one page per setting + combined
 dir.create("network_K_cpp/figures", showWarnings = FALSE)
 pdf("network_K_cpp/figures/venues_layers_igraph.pdf", width = 10, height = 10)
-par(mar = c(1, 0, 3, 0))
+par(mar = c(2.5, 0, 3, 0))
 draw_settings()
 draw_combined()
 dev.off()
@@ -160,7 +234,7 @@ dir.create("network_K_cpp/figures/methods", recursive = TRUE,
            showWarnings = FALSE)
 png("network_K_cpp/figures/methods/fig_networks.png", width = 12, height = 12,
     units = "in", res = 200)
-par(mfrow = c(2, 2), mar = c(1.5, 0, 2.5, 0))
+par(mfrow = c(2, 2), mar = c(2.5, 0, 2.5, 0))
 draw_settings()
 dev.off()
 png("network_K_cpp/figures/methods/fig_network_combined.png", width = 8,

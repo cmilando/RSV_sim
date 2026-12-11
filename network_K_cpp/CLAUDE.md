@@ -109,3 +109,17 @@ quadprog formulation D / d, lambda table). Spillover: definition, how
 `spillover_summary()` counts it, results tables by setting and school level,
 figure by age (`fig_spillover_age.png`, from `14_methods_figures.R`), and a
 limitation. PDF is 16 pages.
+
+`16_validate_households.R` (2026-12-11): validation of the household fit.
+14 checks, all PASS: templates (frequencies, distinct, reproduce the
+survey's people-by-household-size once households > 12 people are dropped:
+one respondent with a 16-person household, 0.08% of weight); fit
+(non-negative, KKT conditions of the quadprog solution, people = Census,
+matrix = target, A y equals summed households, reciprocal); rounding error
+shrinks with N (mean |diff| 0.024 at 1k -> 0.0005 at 100k); end to end
+(complete groups, all slots filled, survey estimator on the network = matrix
+of drawn households). Also a lambda table and the largest shifts from the
+survey mix (more 80+ singles and couples, fewer 40-55 couples).
+`fit_households(..., keep_qp = TRUE)` returns the QP; `households_population()`
+now also returns `hh_type` (make-up of each household). The household
+functions in `09_venues.R` are fully commented.

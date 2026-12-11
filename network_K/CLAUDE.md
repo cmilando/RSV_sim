@@ -168,7 +168,7 @@ School system levels (2026-12-11, later):
 - Results (11, N 5015): every setting still PASS (School cor 1.000, max
   |diff| 0.036). School contacts inside a venue fell to 71% (was 96% with one
   school venue): the survey matrix uses 5-year age groups that straddle
-  level boundaries (e.g. 10-15 spans elementary, middle, high), so a share of
+  level boundaries (e.g. (10,15] = ages 11-15 spans middle and high), so a share of
   each child's age-group targets can only be met in another level's venue,
   via spillover. Per level: 48-64% inside.
 
