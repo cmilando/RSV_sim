@@ -8,8 +8,10 @@ output:
     toc_float: true
     number_sections: true
 params:
-  n_people: 100000
-  seed: 12245
+  # null = use the value in network_K_cpp/00_config.R; set a number to
+  # override it for one render, e.g. params = list(n_people = 20000)
+  n_people: null
+  seed: null
   check_vs_02: true
   save_output: true
 ---
@@ -21,13 +23,22 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
                       fig.align = "center")
 ```
 
+```{r config, include = FALSE}
+# every file input and model decision comes from 00_config.R (list cfg);
+# the render-time params, if given, override the population size and seed
+# (the setup chunk above made the repo root the working directory)
+source("network_K_cpp/00_config.R")
+if (!is.null(params$n_people)) cfg$n_people <- params$n_people
+if (!is.null(params$seed))     cfg$seed     <- params$seed
+```
+
 This vignette does two things, using the Rcpp version of the network code in
 `network_K_cpp/`:
 
 1. **Builds the Epistorm-Mix contact matrices**, one per setting (Household,
    School, Work, Other) and Total, with the same method as
    `02_EpistormMix.R` (`age_matrix_s_fct`).
-2. **Builds a population of about `r format(params$n_people, big.mark = ",")`
+2. **Builds a population of about `r format(cfg$n_people, big.mark = ",")`
    people** whose contact network reproduces those matrices, setting by
    setting:
    - **Household**: complete household groups whose make-up is fitted to the
@@ -47,14 +58,16 @@ Render from the repo root with
 # Setup
 
 ```{r packages}
+# data.table for tables, ggplot2 for plots, igraph for graph summaries,
+# knitr for printing tables. The loop sources the model's function files
+# (they define functions only).
 library(data.table)
 library(ggplot2)
 library(igraph)
 library(knitr)
 
 for (f in c("00_people.R", "01_sampler.R", "02_validate.R", "06_epistorm.R",
-            "07_layers.R", "09_venues.R", "10_layer_report.R",
-            "venue_sizes.R", "school_system_us.R")) {
+            "07_layers.R", "09_venues.R", "10_layer_report.R")) {
   source(file.path("network_K_cpp", f))
 }
 ```
@@ -63,24 +76,23 @@ for (f in c("00_people.R", "01_sampler.R", "02_validate.R", "06_epistorm.R",
 sourced in a session. It builds exactly the same networks as the R sampler in
 `network_K/`, only faster (`13_test_cpp_vs_r.R`).
 
-Model settings:
+Model settings, all from `network_K_cpp/00_config.R` (edit them there, or
+override the population size and seed with the YAML `params`):
 
 ```{r parameters}
-n_people <- params$n_people
-seed     <- params$seed
+n_people <- cfg$n_people     # rough population size
+seed     <- cfg$seed         # random seed for the whole build
 
 # closure strength per setting (extra weight per shared contact)
-rho_boost <- list(Household = 0,      # households are complete groups
-                  School    = 100,
-                  Work      = 100,
-                  Other     = 10)
-layer_order <- c("Household", "School", "Work", "Other")
+rho_boost   <- cfg$rho_boost
+layer_order <- cfg$layer_order
 
-# venues: school levels from school_system_us.R; one workplace size
-venue_spec <- list(School = list(system = SCHOOL_SYSTEM_US),
-                   Work   = list(sizes = WORK_MEDIAN_SIZE, max_size = Inf))
+# venues: school levels from the school-system file; one workplace size
+venue_spec <- cfg$venue_spec
 
-lambda_hh <- 1e-5     # pull of the household fit toward the survey's own mix
+lambda_hh <- cfg$hh_lambda   # pull of the household fit toward the survey mix
+str(cfg[c("n_people", "seed", "rho_boost", "hh_lambda", "membership_floor",
+          "spillover", "block_totals")])
 ```
 
 # The Epistorm-Mix contact matrices
@@ -92,8 +104,12 @@ reported contact (contact age and setting). Ages are grouped as in
 `02_EpistormMix.R`: `[0,5]`, `(5,10]`, ..., `(75,80]`, `(80,120]`.
 
 ```{r survey-data}
-ep <- load_epistorm()            # imputed_resp.csv and imputed_cont.csv
-cut_fun <- make_cut_fun(CUT_BREAKS_02)
+# Read the imputed Epistorm-Mix files (one row per respondent, one per
+# contact) and set up the 17 age groups of 02_EpistormMix.R. cut_fun()
+# maps a single-year age to its group; lev holds the group labels.
+ep <- load_epistorm(cfg$survey_dir, cfg$survey_resp_file,
+                    cfg$survey_cont_file)
+cut_fun <- make_cut_fun(cfg$cut_breaks)
 lev <- levels(cut_fun(0:100))
 K   <- length(lev)
 
@@ -110,11 +126,11 @@ Contacts with a missing setting or age are dropped, as in 02.
 
 ```{r matrices}
 # Household, School, Work, Other, Total
-D_list <- setting_matrices(ep, cut_fun, lev)
+D_list <- setting_matrices(ep, cut_fun, lev, cfg$settings)
 sapply(D_list, dim)
 
 # the four settings add up to Total
-stopifnot(isTRUE(all.equal(Reduce(`+`, D_list[EPISTORM_SETTINGS]),
+stopifnot(isTRUE(all.equal(Reduce(`+`, D_list[cfg$settings]),
                            D_list$Total)))
 ```
 
@@ -122,6 +138,10 @@ As a check, the Total matrix is compared with `age_matrix_s_fct` from running
 `02_EpistormMix.R` itself (up to that line; its GAM smoothing is skipped):
 
 ```{r check-vs-02, eval = params$check_vs_02}
+# Run 02_EpistormMix.R expression by expression in its own environment,
+# with the setting forced to "Total" and the (slow, unrelated) GAM fit
+# skipped, and stop once age_matrix_s_fct has its ncont column. TRUE
+# below means epistorm_fct_matrix() reproduces the original script.
 e02 <- new.env()
 for (ex in parse("02_EpistormMix.R")) {
   txt <- paste(deparse(ex), collapse = " ")
@@ -141,12 +161,16 @@ Mean contacts per person in each setting (weighted by the 2024 Census age
 distribution):
 
 ```{r mean-contacts}
-census <- census_by_cut(cut_fun)
+# Population-weighted mean contacts per person in each setting: each age
+# group's row sum, weighted by its 2024 Census share.
+census <- census_by_cut(cut_fun, cfg$census_file)
 props  <- cut_props(census, lev)
 kable(t(round(sapply(D_list, function(D) sum(rowSums(D) * props)), 2)))
 ```
 
 ```{r plot-matrices, fig.width = 13, fig.height = 3.6}
+# Heatmaps of the five survey matrices (square-root colour scale, so
+# that small off-diagonal values stay visible).
 long <- rbindlist(lapply(names(D_list), function(L) data.table(
   resp_grp = factor(rep(lev, times = K), levels = lev),
   cont_grp = factor(rep(lev, each = K), levels = lev),
@@ -191,9 +215,14 @@ matrix, with everyone in a household in contact with everyone else, matches
 the reciprocal household target.
 
 ```{r household-fit}
-tmpl <- household_templates(ep, cut_fun, lev)
+# tmpl: the survey household make-ups and their frequencies
+# C_hh: the household target, made reciprocal for the Census shares
+# fit:  households per person of each make-up (quadprog); the table
+#       below summarises how well it meets both targets
+tmpl <- household_templates(ep, cut_fun, lev, max_size = cfg$hh_max_size)
 C_hh <- symmetrize_C(D_list$Household, props)
-fit  <- fit_households(tmpl, props, C_hh, lambda = lambda_hh)
+fit  <- fit_households(tmpl, props, C_hh, lambda = lambda_hh,
+                       w_people = cfg$hh_w_people)
 
 data.frame(
   survey_makeups      = nrow(tmpl$M),
@@ -212,11 +241,16 @@ people in these households, so its size is close to, not exactly,
 
 ```{r population}
 set.seed(seed)
+# Draw whole households (randomly rounded counts) and fill them with
+# people; the result is the population used for everything below.
 pop <- households_population(n_people, tmpl, fit$y, census, lev)
 c(people = pop$N, households = length(pop$hh_sizes))
 ```
 
 ```{r population-checks, fig.width = 10, fig.height = 3.5}
+# Left: share of people in each age group, Census vs simulated.
+# Right: share of people by household size, survey vs simulated (the
+# survey's household size is a respondent's household contacts + 1).
 age_check <- data.table(grp = factor(lev, levels = lev),
                         census = as.numeric(props),
                         simulated = as.numeric(pop$N_g / pop$N))
@@ -254,13 +288,16 @@ level of the US school system (`school_system_us.R`; edit or replace this file
 for another country):
 
 ```{r school-system}
-kable(SCHOOL_SYSTEM_US[, c("level", "grades", "age_min", "age_max",
-                           "venue_size", "source")])
+# the school-system table (school_system_us.R); sizes marked as
+# placeholders are assumptions to replace with data
+kable(cfg$venue_spec$School$system[, c("level", "grades", "age_min",
+                                       "age_max", "venue_size", "source")])
 ```
 
 Staff (school members older than every level) are spread over the levels in
 proportion to their number of students. Every workplace has
-`r WORK_MEDIAN_SIZE` people, the size of the median worker's workplace (BLS
+`r cfg$venue_spec$Work$sizes` people, the size of the median worker's
+workplace (BLS
 QCEW, `venue_sizes.R`).
 
 Within each venue the sampler forms the contacts; contacts a venue cannot hold
@@ -276,10 +313,18 @@ people is connected in at most one setting, as in the survey, where each
 reported contact has one setting.
 
 ```{r build}
+# Build Household, School, Work and Other in that order on the one
+# population; the elapsed time in seconds is printed below.
 build_time <- system.time(
   layers <- build_venue_layers(pop, D_list, rho_boost, ep, cut_fun, venue_spec,
-                               order = layer_order, spillover = TRUE,
-                               totals = "expected")
+                               order = layer_order,
+                               spillover = cfg$spillover,
+                               rho_baseline = cfg$rho_baseline,
+                               totals = cfg$block_totals,
+                               membership_floor = cfg$membership_floor,
+                               person_order = cfg$person_order,
+                               block_order = cfg$block_order,
+                               freeze_nn = cfg$freeze_nn)
 )
 build_time[["elapsed"]]
 ```
@@ -288,6 +333,7 @@ Basic checks: each layer's bookkeeping is consistent, no pair appears in two
 settings, and every household is a complete group.
 
 ```{r checks}
+# Each line stops the vignette with an error if its check fails.
 for (L in names(layers)) check_integrity(layers[[L]])
 stopifnot(layer_overlap(layers) == 0)
 hh_edges <- nrow(get_edges_K(layers$Household))
@@ -303,8 +349,11 @@ same `epistorm_fct_matrix()` is then applied, per setting and for Total, and
 the result is compared with the reciprocal target.
 
 ```{r validate}
+# mats: survey (D), target (C) and simulated (S) matrices per setting;
+# summ: the validation table, one row per setting and for Total.
 mats <- layer_matrices(layers, D_list, pop$age, pop$N_g, cut_fun, lev)
-summ <- layer_table(layers, mats, pop$N_g, rho_boost)
+summ <- layer_table(layers, mats, pop$N_g, rho_boost, cfg$pass_cor,
+                    cfg$pass_fill)
 kable(summ[, .(setting, mean_target, mean_sim, slots_filled, cor_sim_target,
                mad_sim_target, max_sim_target, result, transitivity)],
       col.names = c("setting", "target contacts/person", "simulated",
@@ -317,6 +366,7 @@ contact slots are filled. `clustering` is the global transitivity of each
 setting's network; households are complete groups, so theirs is 1.
 
 ```{r plots}
+# all matrices in long form, and the standard validation plots
 all_long <- layer_long(mats, lev)
 pl <- layer_plots(all_long, sprintf(", N = %s",
                                     format(pop$N, big.mark = ",")))
@@ -350,6 +400,9 @@ setting (the second, cross-venue pass). `spillover_summary()` (in
 group (each contact counted for both of its people).
 
 ```{r venues}
+# Venues and members per setting, joined to the spillover share (share
+# of contacts between two different venues of the same setting); then
+# the spillover share for each school level.
 venue_diag <- rbindlist(lapply(layer_order, function(L) {
   v <- layers[[L]]$venue_id
   data.table(setting = L,
@@ -362,6 +415,9 @@ kable(spillover_summary(layers, by = "level"))
 ```
 
 ```{r spillover-age, fig.width = 10, fig.height = 3.5}
+# Spillover share by age group for School and Work. Each contact counts
+# for both of its people, so a bar is the share of that age group's own
+# contacts that are spillover.
 sp_age <- spillover_summary(layers, by = "age")[
   setting %in% c("School", "Work")]
 ggplot(sp_age, aes(age_group, spillover_pct, fill = setting)) +
@@ -376,6 +432,9 @@ Share of each age group with any contact in each setting, survey vs
 simulated:
 
 ```{r any-contact, fig.width = 13, fig.height = 3.5}
+# For each setting: the survey's weighted share of respondents in each
+# age group with any contact there, and the same share in the simulated
+# population.
 any_tab <- rbindlist(lapply(layer_order, function(L) {
   surv <- membership_probs(ep, cut_fun, lev, L, floor_p = 0)
   deg  <- rowSums(realized_counts(layers[[L]]))
@@ -410,6 +469,9 @@ person's number of contacts in it (`n_household`, `n_school`, `n_work`,
 setting.
 
 ```{r save, eval = params$save_output}
+# One row per person. Ids are 1-based and match the contact table.
+# school / workplace are venue ids (NA = not a member); the n_* columns
+# count each person's contacts in each setting.
 people <- data.table(
   id           = seq_len(pop$N),
   age          = pop$age,
@@ -429,12 +491,12 @@ stopifnot(sum(people[, n_household + n_school + n_work + n_other]) ==
             2 * nrow(layer_edges(layers)))
 contacts <- layer_edges(layers)[, .(from, to, setting)]
 
-dir.create("network_K_cpp/output", showWarnings = FALSE)
-out_file <- sprintf("network_K_cpp/output/population_%d.rds", pop$N)
-saveRDS(list(people = people, contacts = contacts,
-             settings = list(seed = seed, rho_boost = rho_boost,
-                             school_system = SCHOOL_SYSTEM_US,
-                             work_size = WORK_MEDIAN_SIZE)),
+dir.create(cfg$output_dir, showWarnings = FALSE)
+out_file <- file.path(cfg$output_dir,
+                      sprintf("population_%d.rds", pop$N))
+# the whole configuration is saved with the population, as a record of
+# exactly which inputs and settings produced it
+saveRDS(list(people = people, contacts = contacts, settings = cfg),
         out_file)
 c(file = out_file, people = nrow(people), contacts = nrow(contacts))
 head(people)
@@ -450,6 +512,8 @@ can be in either the `from` or the `to` column; `contacts_of()` searches both.
 
 ```{r contacts-of, eval = params$save_output}
 # person 1's Other contacts, with who they are
+# contacts_of(id, contacts, setting, people) searches both columns of
+# the contact table and joins on the contacts' own details.
 contacts_of(1, contacts, setting = "Other", people = people)
 
 # all of person 1's contacts, every setting

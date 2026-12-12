@@ -11,30 +11,78 @@
 #   layer_table()      validation table: simulated vs target per setting
 #   layer_long()       long table of all matrices (for csv and plots)
 #   layer_plots()      heatmaps, differences, per-cell scatter, row sums
+#   plot_layers_network() one picture of all settings, edges coloured by
+#                      setting
+#   spillover_summary() share of contacts made between different venues
+#
+# The three kinds of matrix (each K x K, rows = respondent age group,
+# columns = contact age group, entry = mean contacts per person):
+#   D  survey     the Epistorm-Mix estimate (02_EpistormMix.R method)
+#   C  target     D made reciprocal for the population's group sizes; this is
+#                 what the network is built to reproduce
+#   S  simulated  the same survey estimator applied to the simulated people,
+#                 each treated as a respondent (weight 1) who reports all of
+#                 their contacts
+# VALIDATION compares S with C. C - D (the reciprocity adjustment) is shown
+# for context only: it comes from the survey and no network can remove it.
 #
 # Needs 00_people.R, 01_sampler.R, 02_validate.R, 06_epistorm.R, 07_layers.R.
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
 
+# -----------------------------------------------------------------------------
+# layer_matrices(): survey, target and simulated matrices for every setting
+#
+# layers:  named list of nets (build_layers() / build_venue_layers())
+# D_list:  survey matrices per setting and Total (setting_matrices())
+# age:     single-year age per person (needed to group the contacts' ages)
+# N_g:     people per age group in the population
+# cut_fun, lev: the age grouping used for the survey matrices
+# returns  list(D = survey, C = target, S = simulated), each a named list
+#          of K x K matrices: one per setting plus Total
+# -----------------------------------------------------------------------------
 layer_matrices <- function(layers, D_list, age, N_g, cut_fun, lev) {
   settings <- names(layers)
+  # every simulated person as a survey respondent: one row per person and
+  # one row per contact, with the layer name as the contact setting
   sv <- net_to_survey(layers, age)
 
+  # targets: each layer stores its own; Total is their sum, which must
+  # equal the reciprocal Total matrix (the settings add up to Total)
   C_list <- lapply(layers, function(net) net$C)
   C_list$Total <- Reduce(`+`, C_list)
   stopifnot(isTRUE(all.equal(C_list$Total,
                              symmetrize_C(D_list$Total, N_g))))
 
+  # simulated: the survey estimator on the simulated respondents, per
+  # setting and for all contacts together
   S_list <- lapply(setNames(nm = c(settings, "Total")), function(L)
     to_matrix(epistorm_fct_matrix(sv$resp, sv$cont, cut_fun, L), lev))
 
   list(D = D_list[c(settings, "Total")], C = C_list, S = S_list)
 }
 
-layer_table <- function(layers, mats, N_g, rho_boost,
-                        pass_cor = 0.99, pass_fill = 0.99) {
+# -----------------------------------------------------------------------------
+# layer_table(): the validation table, one row per setting plus Total
+#
+# mats:      layer_matrices() output
+# rho_boost: closure strength per setting (reported for reference)
+# pass_cor, pass_fill: PASS if the correlation between simulated and target
+#            cells is at least pass_cor AND at least pass_fill of the contact
+#            slots were filled; otherwise CHECK
+# Columns:
+#   mean_target     target mean contacts per person
+#   mean_sim        simulated mean contacts per person (mean degree)
+#   slots_filled    contacts made / contact slots asked for
+#   cor_sim_target  correlation between simulated and target cells
+#   mad_ / max_sim_target  mean / largest absolute difference per cell
+#   transitivity, mean_local_cc, triangles   clustering of the network
+#   mad_target_data mean |target - survey|: the reciprocity adjustment
+# -----------------------------------------------------------------------------
+layer_table <- function(layers, mats, N_g, rho_boost, pass_cor, pass_fill) {
   settings <- names(layers)
   N <- sum(N_g)
+  # all settings as one graph, for the Total row's clustering
   g_all <- union_igraph(layers)
 
   rbindlist(lapply(c(settings, "Total"), function(L) {
@@ -48,6 +96,7 @@ layer_table <- function(layers, mats, N_g, rho_boost,
       real <- sum(realized_counts(layers[[L]]))
       g    <- as_igraph(layers[[L]])
     }
+    # clustering and mean degree of this setting's network (07_layers.R)
     cl <- clustering_of_graph(g)
     fill <- real / tgt
     cr <- cor(as.vector(S), as.vector(C))
@@ -71,6 +120,14 @@ layer_table <- function(layers, mats, N_g, rho_boost,
   }))
 }
 
+# -----------------------------------------------------------------------------
+# layer_long(): all matrices as one long table, for the csv and the plots
+#
+# returns one row per (setting, kind of matrix, respondent group, contact
+#         group): resp_grp, cont_grp, ncont (mean contacts), what (survey /
+#         target / simulated) and setting. as.vector() reads a matrix
+#         column by column, so the respondent group varies fastest.
+# -----------------------------------------------------------------------------
 layer_long <- function(mats, lev) {
   K <- length(lev)
   settings <- names(mats$C)
@@ -91,6 +148,21 @@ layer_long <- function(mats, lev) {
   out
 }
 
+# -----------------------------------------------------------------------------
+# layer_plots(): the standard validation figures (returned, not printed)
+#
+# all_long:    layer_long() output
+# title_extra: text added to the first title, e.g. ", N = 5,015"
+# returns a list of ggplots:
+#   heat     the three matrices (columns) for every setting (rows), on a
+#            square-root colour scale so small cells stay visible
+#   diff     left: simulated - target (the validation; should be near 0
+#            everywhere); right: target - survey (the reciprocity
+#            adjustment); both on the same colour scale
+#   scatter  every cell, simulated vs target, with the 1:1 line
+#   rows     mean contacts per person by respondent age (row sums), for the
+#            survey, the target and the simulation
+# -----------------------------------------------------------------------------
 layer_plots <- function(all_long, title_extra = "") {
   axis_theme <- theme_bw() +
     theme(axis.text.x = element_text(angle = 45, hjust = 1, size = 6),
@@ -106,6 +178,7 @@ layer_plots <- function(all_long, title_extra = "") {
          fill = "contacts\n(sqrt scale)") +
     axis_theme
 
+  # wide form: one row per cell, with the three matrices side by side
   w <- dcast(all_long, setting + resp_grp + cont_grp ~ what,
              value.var = "ncont")
   d <- rbind(
@@ -117,6 +190,7 @@ layer_plots <- function(all_long, title_extra = "") {
           vs = "CONTEXT: target - survey data (reciprocity adjustment)")]
   )
   d[, vs := factor(vs, levels = unique(vs))]
+  # symmetric colour limits, so 0 is white and red / blue are comparable
   lim <- max(abs(d$diff))
   p_diff <- ggplot(d) +
     geom_tile(aes(x = resp_grp, y = cont_grp, fill = diff)) +
@@ -148,6 +222,15 @@ layer_plots <- function(all_long, title_extra = "") {
   list(heat = p_heat, diff = p_diff, scatter = p_scatter, rows = p_rows)
 }
 
+# -----------------------------------------------------------------------------
+# plot_layers_network(): all settings in one igraph picture
+#
+# Vertices are grey; edges are coloured by setting. People with no contact
+# are left out. Meant for small populations (a few hundred people).
+# The layout uses its own seed (layout_seed), and the caller's random number
+# state is saved and restored, so drawing a picture does not change any
+# later random draws.
+# -----------------------------------------------------------------------------
 plot_layers_network <- function(layers, main, layer_order = names(layers),
                                 layout_seed = 123) {
   g <- union_igraph(layers)
@@ -176,6 +259,9 @@ plot_layers_network <- function(layers, main, layer_order = names(layers),
 #                                             (settings whose venue ids carry
 #                                             a "level" attribute)
 #
+# A contact is "spillover" when its two people have different venue ids in
+# that setting (households never have any; Other has no venues).
+#
 # Counted per contact (edge) for by = "setting"; for "age" and "level" each
 # contact counts once for each of its two people, so a person's share is the
 # share of THEIR contacts that are spillover. Settings without venues (Other)
@@ -192,6 +278,7 @@ spillover_summary <- function(layers, by = c("setting", "age", "level")) {
       return(data.table(setting = L, contacts = nrow(e), inside = NA_integer_,
                         spillover = NA_integer_, spillover_pct = NA_real_))
     }
+    # one flag per contact (edge): both people in the same venue?
     inside <- !is.na(v[e$from]) & !is.na(v[e$to]) & v[e$from] == v[e$to]
 
     if (by == "setting") {
@@ -210,6 +297,7 @@ spillover_summary <- function(layers, by = c("setting", "age", "level")) {
       if (is.null(lv)) return(NULL)
       ends[, grp := factor(lv[v[person]], levels = unique(lv))]  # system order
     }
+    # contacts and spillover contacts per group (people's contact ends)
     out <- ends[, .(contacts = .N, spillover = sum(spill)), by = grp]
     if (by == "level") out[, grp := as.character(grp)][
       , grp := factor(grp, levels = unique(lv))]

@@ -13,7 +13,9 @@
 #     outline (coloured by school level) and a label; cells scale with
 #     venue size, and spillover edges run between the cells
 #   - people with no contact in that setting are left out
-# Output: figures/venues_layers_igraph.pdf
+# Output: figures/venues_layers_igraph.pdf (one page per setting, then the
+#         combined network), and figures/methods/fig_networks.png and
+#         fig_network_combined.png, used in METHODS.md
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
 
@@ -22,28 +24,40 @@ suppressPackageStartupMessages({
   library(igraph)
 })
 
+# 00_config.R holds every file input and model decision (list `cfg`).
+# If a calling script (14_methods_figures.R) already has a cfg, keep it, so
+# any values it changed are used here too.
+if (!exists("cfg")) source("network_K_cpp/00_config.R")
 source("network_K_cpp/00_people.R")
 source("network_K_cpp/01_sampler.R")
 source("network_K_cpp/02_validate.R")
 source("network_K_cpp/06_epistorm.R")
 source("network_K_cpp/07_layers.R")
 source("network_K_cpp/09_venues.R")
-source("network_K_cpp/venue_sizes.R")
-source("network_K_cpp/school_system_us.R")
 
 # -----------------------------------------------------------------------------
-# PARAMETERS (same model settings as 11_run_venues.R, smaller population)
+# PARAMETERS: from 00_config.R (same model as 11_run_venues.R, smaller
+# population)
 # -----------------------------------------------------------------------------
-Npeople     <- 600
-seed        <- 12245
-lambda_hh   <- 1e-5
-rho_boost   <- list(Household = 0, School = 100, Work = 100, Other = 10)
-layer_order <- c("Household", "School", "Work", "Other")
-venue_spec  <- list(School = list(system = SCHOOL_SYSTEM_US),
-                    Work   = list(sizes = WORK_MEDIAN_SIZE, max_size = Inf))
-layout_seed <- 123
+# Npeople: kept small (about 600) so that single households and venues
+#   can be seen; with thousands of people the pictures become a blur.
+#   Because venues are sized for real schools and workplaces, this
+#   population has only a few venues per setting.
+# seed, lambda_hh, rho_boost, layer_order, venue_spec: as in
+#   11_run_venues.R (see the comments there).
+# layout_seed: seed for igraph's force-directed layout only, so the
+#   pictures look the same each run without touching the model's seed.
+Npeople     <- cfg$n_people_plot
+seed        <- cfg$seed
+lambda_hh   <- cfg$hh_lambda
+rho_boost   <- cfg$rho_boost
+layer_order <- cfg$layer_order
+venue_spec  <- cfg$venue_spec
+layout_seed <- cfg$layout_seed
 
 # broad age bands for vertex colour
+# 17 age groups are too many colours to read, so vertices are coloured
+# by 4 broad bands instead (right = FALSE below: [0,5), [5,18), ...).
 band_breaks <- c(0, 5, 18, 65, 120)
 band_labels <- c("0-4", "5-17", "18-64", "65+")
 band_cols   <- setNames(hcl.colors(4, "Dark 3"), band_labels)
@@ -51,28 +65,41 @@ band_cols   <- setNames(hcl.colors(4, "Dark 3"), band_labels)
 # -----------------------------------------------------------------------------
 # build (same steps as 11_run_venues.R)
 # -----------------------------------------------------------------------------
-cut_fun <- make_cut_fun(CUT_BREAKS_02)
+# Survey matrices, household fit and the four settings, exactly as in
+# 11_run_venues.R but for the small population.
+cut_fun <- make_cut_fun(cfg$cut_breaks)
 lev     <- levels(cut_fun(0:100))
-ep      <- load_epistorm()
-D_list  <- setting_matrices(ep, cut_fun, lev)
-census  <- census_by_cut(cut_fun)
+ep      <- load_epistorm(cfg$survey_dir, cfg$survey_resp_file,
+                         cfg$survey_cont_file)
+D_list  <- setting_matrices(ep, cut_fun, lev, cfg$settings)
+census  <- census_by_cut(cut_fun, cfg$census_file)
 props   <- cut_props(census, lev)
 
-tmpl <- household_templates(ep, cut_fun, lev)
+tmpl <- household_templates(ep, cut_fun, lev, max_size = cfg$hh_max_size)
 fit  <- fit_households(tmpl, props, symmetrize_C(D_list$Household, props),
-                       lambda = lambda_hh)
+                       lambda = lambda_hh, w_people = cfg$hh_w_people)
 
 set.seed(seed)
 pop <- households_population(Npeople, tmpl, fit$y, census, lev)
 layers <- build_venue_layers(pop, D_list, rho_boost, ep, cut_fun, venue_spec,
-                             order = layer_order, spillover = TRUE,
-                             totals = "expected")
+                             order = layer_order,
+                             spillover = cfg$spillover,
+                             rho_baseline = cfg$rho_baseline,
+                             totals = cfg$block_totals,
+                             membership_floor = cfg$membership_floor,
+                             person_order = cfg$person_order,
+                             block_order = cfg$block_order,
+                             freeze_nn = cfg$freeze_nn)
 
+# age band of every person, used for vertex colours
 band <- cut(pop$age, band_breaks, labels = band_labels, right = FALSE)
 
 # -----------------------------------------------------------------------------
 # plotting
 # -----------------------------------------------------------------------------
+# layer_graph(): one setting's contacts as an igraph graph. All N people
+# are added as vertices (names = person ids), so ids line up with the
+# venue vectors; people without contacts are dropped when drawing.
 layer_graph <- function(net) {
   e <- get_edges_K(net)
   graph_from_data_frame(e[, c("from", "to")], directed = FALSE,
@@ -121,10 +148,23 @@ venue_layout <- function(g, inside, vv, lv = NULL) {
        half_cell = 1 / nr)
 }
 
+# -----------------------------------------------------------------------------
+# draw_layer(): one setting's network on one page / panel
+#   g:               the setting's graph (layer_graph())
+#   venue:           venue id per person (NULL for Other, which has none)
+#   title:           panel title
+#   separate_venues: TRUE draws each venue in its own shaded cell (used
+#                    for School and Work); FALSE uses one force-directed
+#                    layout for the whole graph (Household and Other)
+# Grey edges join two people in the same venue; red dashed edges are
+# spillover between venues. The text under the panel gives the numbers of
+# people, edges and venues, and the share of edges inside a venue.
+# -----------------------------------------------------------------------------
 draw_layer <- function(g, venue, title, separate_venues = FALSE) {
   g <- delete_vertices(g, which(degree(g) == 0))
   ids <- as.integer(V(g)$name)
 
+    # each edge's two people, and whether they share a venue
   ends_ <- ends(g, E(g), names = TRUE)
   a <- as.integer(ends_[, 1]); b <- as.integer(ends_[, 2])
   inside <- if (is.null(venue)) rep(TRUE, ecount(g)) else
@@ -164,6 +204,8 @@ draw_layer <- function(g, venue, title, separate_venues = FALSE) {
          main = title)
   }
 
+    # captions: number of venues, and (for School) venues and members per
+    # school level
   n_v <- if (is.null(venue)) NA else length(unique(venue[!is.na(venue)]))
   lv  <- attr(venue, "level")
   if (!is.null(lv)) {
@@ -195,6 +237,9 @@ draw_layer <- function(g, venue, title, separate_venues = FALSE) {
            col = c("grey35", "red"), lty = c(1, 2), bty = "n", cex = 0.8)
 }
 
+# draw_combined(): all four settings in one graph, edges coloured by
+# setting, to show how households, venues and Other contacts connect the
+# population into one network
 draw_combined <- function() {
   # combined: edges coloured by setting
   g_all <- union_igraph(layers)
@@ -212,6 +257,7 @@ draw_combined <- function() {
          bty = "n", cex = 0.8)
 }
 
+# draw_settings(): one draw_layer() call per setting, in layer_order
 draw_settings <- function() {
   for (L in layer_order) {
     net <- layers[[L]]
@@ -221,28 +267,32 @@ draw_settings <- function() {
   }
 }
 
+# -----------------------------------------------------------------------------
+# OUTPUT
+# -----------------------------------------------------------------------------
 # one page per setting + combined
-dir.create("network_K_cpp/figures", showWarnings = FALSE)
-pdf("network_K_cpp/figures/venues_layers_igraph.pdf", width = 10, height = 10)
+dir.create(cfg$figures_dir, showWarnings = FALSE)
+pdf(file.path(cfg$figures_dir, "venues_layers_igraph.pdf"),
+    width = 10, height = 10)
 par(mar = c(2.5, 0, 3, 0))
 draw_settings()
 draw_combined()
 dev.off()
 
 # PNGs for METHODS.md: the four settings in a 2 x 2 grid, and the combined
-dir.create("network_K_cpp/figures/methods", recursive = TRUE,
-           showWarnings = FALSE)
-png("network_K_cpp/figures/methods/fig_networks.png", width = 12, height = 12,
-    units = "in", res = 200)
+dir.create(cfg$methods_fig_dir, recursive = TRUE, showWarnings = FALSE)
+png(file.path(cfg$methods_fig_dir, "fig_networks.png"),
+    width = 12, height = 12, units = "in", res = 200)
 par(mfrow = c(2, 2), mar = c(2.5, 0, 2.5, 0))
 draw_settings()
 dev.off()
-png("network_K_cpp/figures/methods/fig_network_combined.png", width = 8,
-    height = 8, units = "in", res = 200)
+png(file.path(cfg$methods_fig_dir, "fig_network_combined.png"),
+    width = 8, height = 8, units = "in", res = 200)
 par(mar = c(1, 0, 3, 0))
 draw_combined()
 dev.off()
 
 cat("Population", pop$N, "people;",
-    "plots: network_K_cpp/figures/venues_layers_igraph.pdf and",
-    "figures/methods/fig_networks.png, fig_network_combined.png\n")
+    "plots:", file.path(cfg$figures_dir, "venues_layers_igraph.pdf"),
+    "and", file.path(cfg$methods_fig_dir, "fig_networks.png"),
+    "/ fig_network_combined.png\n")

@@ -185,7 +185,9 @@ make_diagnostic_plots <- function(out, n_days = n_days,
 # (0-based ids, -1 = none), plus a contact matrix with setting codes that
 # match the locations: 0 Household, 1 Work, 2 School, 3 Other (community).
 # -----------------------------------------------------------------------------
-pop_file <- "network_K_cpp/output/population_99948.rds"
+# which saved population to use is set in network_K_cpp/00_config.R
+source("network_K_cpp/00_config.R")
+pop_file <- cfg$population_file
 pop <- readRDS(pop_file)
 
 na_to_m1 <- function(x) ifelse(is.na(x), -1L, as.integer(x) - 1L)

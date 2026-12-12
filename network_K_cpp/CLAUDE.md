@@ -57,6 +57,7 @@ These three could be copied back to `network_K/` too.
 | `METHODS.md` | full write-up of the final method (data, targets, households, venues, sampler, spillover, validation, results at N 99,948, limitations, abstract paragraph) |
 | `14_methods_figures.R` | rebuilds the 100k population (vignette settings) and saves the METHODS figures to `figures/methods/`; runs `12_plot_layers.R` for the network pictures |
 | `15_render_methods.R` | renders `METHODS.md` to `METHODS.pdf` (xelatex, figures pinned in place by `methods_pdf_header.tex`) |
+| `00_config.R` | **every file input and model decision** (list `cfg`); all scripts and the vignette source it and pass values to the functions, which have no built-in paths or model defaults |
 | `sampler.cpp` | C++ sampler (`build_network_cpp`) |
 | `01_sampler.R` | R wrapper: `build_network()`, `as_boost_matrix()`, `get_edges_K()` |
 | `00_people.R`, `02_validate.R`, `06_epistorm.R`, `07_layers.R`, `09_venues.R`, `10_layer_report.R`, `venue_sizes.R`, `school_system_us.R` | copies of the `network_K/` files (paths changed; `09_venues.R` has the `split()` speed fix) |
@@ -123,3 +124,56 @@ survey mix (more 80+ singles and couples, fewer 40-55 couples).
 `fit_households(..., keep_qp = TRUE)` returns the QP; `households_population()`
 now also returns `hh_type` (make-up of each household). The household
 functions in `09_venues.R` are fully commented.
+
+## Final state and how to rerun everything (2026-12-12)
+
+network_K_cpp/ is the final folder. Every file is commented in detail; all
+code lines are <= 80 characters and pass the repo's .lintr.R with 0 lints.
+Run from the repo root, in this order:
+
+| Step | Command | Time | What it checks / makes |
+|---|---|---|---|
+| 1 | `Rscript network_K_cpp/11_run_venues.R` | ~7 s | venue build, validation per setting (all PASS) |
+| 2 | `Rscript network_K_cpp/12_plot_layers.R` | ~6 s | igraph pictures of each setting |
+| 3 | `Rscript network_K_cpp/13_test_cpp_vs_r.R` | ~110 s | C++ = R sampler (12 cases) and timing |
+| 4 | `Rscript network_K_cpp/16_validate_households.R` | ~10 s | household fit (14 checks) |
+| 5 | `rmarkdown::render("network_K_cpp/vignette_100k.Rmd")` | ~40 s | 100k population, saved to output/ |
+| 6 | `Rscript network_K_cpp/14_methods_figures.R` | ~25 s | figures/methods/*.png |
+| 7 | `Rscript network_K_cpp/15_render_methods.R` | ~10 s | METHODS.pdf |
+
+Last full run (2026-12-12, after the comment pass): every step exits 0;
+validation CSVs and methods PNGs byte-identical to the previous commit;
+vignette numbers unchanged (99,948 people, School 26.3% and Work 39.9%
+spillover); METHODS.pdf 16 pages. `01_timeseries.R` (repo root) reads
+`output/population_99948.rds` from step 5.
+
+
+## Central configuration: 00_config.R (2026-12-12)
+
+All file inputs and model decisions live in `network_K_cpp/00_config.R`,
+which creates one list, `cfg`: survey files, Census file, venue-size and
+school-system files, output folders, the population file read by
+`01_timeseries.R`, settings and layer order, age-group breaks, population
+sizes and seeds, household fit (lambda, w_people, max_size), membership
+floor, venue spec, spillover, rho_boost / rho_baseline, block totals,
+sampler order options, and validation thresholds.
+
+- Functions no longer have default file paths or model defaults (e.g.
+  `load_epistorm(survey_dir, resp_file, cont_file)`,
+  `census_by_cut(cut_fun, census_file)`, `fit_households(..., lambda,
+  w_people)`, `build_venue_layers(..., order, spillover, rho_baseline,
+  totals, membership_floor, person_order, block_order, freeze_nn)`,
+  `build_network(net, rho_baseline, rho_boost, person_order, block_order,
+  freeze_nn)`). The constants EPISTORM_DIR, EPISTORM_SETTINGS and
+  CUT_BREAKS_02 are gone; school_system_us.R no longer sources
+  venue_sizes.R itself (00_config.R sources both, in order).
+- To change something for one run: `source("network_K_cpp/00_config.R")`,
+  then e.g. `cfg$n_people <- 20000`. 12_plot_layers.R keeps an existing
+  `cfg` (so 14_methods_figures.R can change it); the vignette's YAML params
+  (n_people, seed) default to null = use the config.
+- 13_test_cpp_vs_r.R now loads the network_K_cpp model files in both
+  environments and swaps only the sampler (network_K/01_sampler.R vs C++).
+- Verified after the change: every script exits 0; all 12 C++-vs-R tests
+  identical; 14 household checks PASS; validation CSVs and all methods
+  PNGs byte-identical to the previous commit; vignette numbers and the
+  timeseries results unchanged; 0 lines over 80 characters; 0 lints.

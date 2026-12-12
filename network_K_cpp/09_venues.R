@@ -38,6 +38,23 @@
 #                          the workplace (or school) interacting with someone
 #                          there: customers, clients, deliveries, visitors.
 #
+#
+# HOW THE PIECES FIT TOGETHER (build_venue_layers())
+#   1. The population comes from households_population(): everyone lives in
+#      exactly one household, and households are complete groups.
+#   2. Each setting is then built in turn, on that same population:
+#        Household  venues = households, targets = the other members
+#        School     venues = school levels (or sized venues), members chosen
+#                   by age from the survey, targets drawn over all members
+#        Work       as School, with workplaces of one size
+#        Other      no venues: targets drawn for everyone
+#   3. For every setting the sampler (01_sampler.R / sampler.cpp) first fills
+#      contacts inside each person's venue; for School and Work a second
+#      "spillover" pass then fills what a venue could not hold, with members
+#      of other venues of the same setting.
+#   4. A pair of people is connected in at most one setting: each layer
+#      excludes the pairs already connected in earlier layers.
+#
 # Needs 00_people.R, 01_sampler.R, 06_epistorm.R, quadprog.
 # =============================================================================
 # /////////////////////////////////////////////////////////////////////////////
@@ -83,7 +100,7 @@
 #           size members per make-up (rowSums(M))
 #           freq household-level frequency of each make-up (sums to 1)
 # -----------------------------------------------------------------------------
-household_templates <- function(ep, cut_fun, lev, max_size = 12) {
+household_templates <- function(ep, cut_fun, lev, max_size) {
   K <- length(lev)
   resp <- as.data.table(ep$resp)
   # household contacts with a known age (a member with no age cannot be placed
@@ -175,7 +192,7 @@ clique_contacts <- function(m) {
 #           C_fit        fitted household contact matrix
 #           n_types_used make-ups with y > 1e-9
 # -----------------------------------------------------------------------------
-fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5,
+fit_households <- function(tmpl, props, C_hh, lambda, w_people,
                            keep_qp = FALSE) {
   M <- tmpl$M
   T_ <- nrow(M); K <- ncol(M)
@@ -291,30 +308,75 @@ households_population <- function(N, tmpl, y, census, lev) {
 
 # -----------------------------------------------------------------------------
 # SCHOOLS / WORKPLACES
+#
+# School and Work use the same three steps:
+#   1. WHO is a member: each age group joins with the survey share of
+#      respondents in that group who report any contact in the setting
+#      (membership_probs(), select_members()).
+#   2. WHICH venue: members are split into venues, either one size for every
+#      venue (assign_venues()) or by school-system level (assign_level_venues())
+#   3. HOW MANY contacts: per-member targets are the setting's reciprocal
+#      matrix divided by the membership share, drawn once over all members
+#      (venue_targets()); the sampler then places them, first inside venues,
+#      then across venues (spillover).
 # -----------------------------------------------------------------------------
-membership_probs <- function(ep, cut_fun, lev, setting, floor_p = 0.02) {
+
+# -----------------------------------------------------------------------------
+# membership_probs(): share of each age group that belongs to a setting
+#
+# For each age group, the survey-weighted share of respondents who report at
+# least one contact in `setting` (e.g. 60% of 5-10 year olds report a School
+# contact, 1% of 40-45 year olds do). These are used as the probabilities of
+# being a School or Work member.
+#
+# ep:      load_epistorm() output
+# cut_fun: age grouping; lev: its labels
+# setting: "School", "Work", ... (matched case-insensitively to cont_setting)
+# floor_p: minimum share. A group with no survey members but a non-zero row
+#          in the (reciprocal) target matrix would otherwise have nobody to
+#          carry those contacts, so every group gets at least floor_p.
+#          Use floor_p = 0 to see the raw survey shares.
+# returns  named vector, one share per age group
+# -----------------------------------------------------------------------------
+membership_probs <- function(ep, cut_fun, lev, setting, floor_p) {
   resp <- as.data.table(ep$resp)
   cont <- as.data.table(ep$cont)[tolower(cont_setting) == tolower(setting)]
+  # number of contacts each respondent reports in this setting
   any_c <- cont[, .N, by = resp_id]
   resp <- any_c[resp, on = "resp_id"]
+  # respondents with no contact in the setting get 0
   resp[is.na(N), N := 0]
   resp[, g := factor(cut_fun(resp_age), levels = lev)]
+  # weighted share with at least one contact, per age group
   p <- resp[, .(p = sum(weight * (N > 0)) / sum(weight)), by = g]
   out <- setNames(p$p[match(lev, as.character(p$g))], lev)
+  # age groups with no respondents at all get 0 (then the floor)
   out[is.na(out)] <- 0
   pmax(out, floor_p)        # floor so every row of the target can be met
 }
 
+# -----------------------------------------------------------------------------
+# draw_venue_sizes(): venue sizes that add up to exactly n_needed members
+#
+# n_needed: number of members to place
+# max_size: no venue may be larger (e.g. the number of members available)
+# returns   integer vector of venue sizes summing to n_needed; the last venue
+#           is shortened so the total is exact
+# -----------------------------------------------------------------------------
 # sizes: a single number (every venue that size, e.g. the mean from
 #        venue_sizes.R), or data.frame(lower, upper, weight) with
 #        weight = share of venues in each size class (upper capped at max_size)
 draw_venue_sizes <- function(n_needed, sizes, max_size) {
+  # one size for every venue: as many full venues as needed, the last one
+  # holding whatever is left
   if (is.numeric(sizes) && length(sizes) == 1) {
     s   <- max(1L, min(as.integer(round(sizes)), max_size))
     out <- rep(s, ceiling(n_needed / s))
     out[length(out)] <- out[length(out)] - (sum(out) - n_needed)
     return(out[out > 0])
   }
+  # a size-class table: draw a class (weighted by its share of venues), then
+  # a size uniformly within the class, until enough members are covered
   out <- integer(0)
   while (sum(out) < n_needed) {
     k  <- sample.int(nrow(sizes), 1, prob = sizes$weight)
@@ -322,16 +384,26 @@ draw_venue_sizes <- function(n_needed, sizes, max_size) {
     s  <- if (hi <= lo) lo else sample(lo:hi, 1)
     out <- c(out, s)
   }
+  # trim the last venue so the sizes add up to exactly n_needed
   out[length(out)] <- out[length(out)] - (sum(out) - n_needed)
   out[out > 0]
 }
 
+# -----------------------------------------------------------------------------
+# select_members(): which people belong to a setting
+#
+# p_member: membership share per age group (membership_probs())
+# returns   ids of the members (in age-group order; callers shuffle them)
+#
 # totals = "poisson":  each person joins with probability p (Bernoulli)
 #          "expected": exactly N_g * p_g members per age group (randomly
 #                      rounded), so the number of members, and with it the
 #                      number of contact slots, does not drift from target
-select_members <- function(pop, p_member, totals = "poisson") {
+select_members <- function(pop, p_member, totals) {
   if (totals == "expected") {
+    # per age group: the expected number of members, rounded at random
+    # (integer part, plus one with probability = the fractional part), drawn
+    # without replacement from that group's people
     unlist(lapply(seq_len(pop$K), function(g) {
       who <- which(pop$group == g)
       x <- length(who) * p_member[g]
@@ -339,16 +411,29 @@ select_members <- function(pop, p_member, totals = "poisson") {
       who[sample.int(length(who), n)]
     }))
   } else {
+    # one coin flip per person
     which(rbinom(pop$N, 1, p_member[pop$group]) == 1)
   }
 }
 
-assign_venues <- function(pop, p_member, sizes, max_size = Inf,
-                          totals = "poisson") {
+# -----------------------------------------------------------------------------
+# assign_venues(): members split into venues of a given size (Work)
+#
+# sizes:    one number (every venue that size, e.g. WORK_MEDIAN_SIZE) or a
+#           size-class table (see draw_venue_sizes())
+# max_size: upper limit on venue size
+# totals:   "expected" or "poisson" membership (select_members())
+# returns   venue id per person, NA for people who are not members. Venue ids
+#           are 1, 2, ... in the order the venues were filled.
+# -----------------------------------------------------------------------------
+assign_venues <- function(pop, p_member, sizes, max_size, totals) {
   ids <- select_members(pop, p_member, totals)
+  # members are shuffled, so each venue gets a random mix of ages
   ids <- ids[sample.int(length(ids))]
   sz <- draw_venue_sizes(length(ids), sizes,
                          max_size = min(max_size, length(ids)))
+  # the first sz[1] shuffled members go to venue 1, the next sz[2] to venue
+  # 2, and so on
   venue <- rep(NA_integer_, pop$N)
   venue[ids] <- rep(seq_along(sz), sz)
   venue
@@ -367,15 +452,19 @@ assign_venues <- function(pop, p_member, sizes, max_size = Inf,
 # returns the venue id per person (NA = not a member), with the level of
 # each venue in attr(, "level")
 # -----------------------------------------------------------------------------
-assign_level_venues <- function(pop, p_member, system, totals = "poisson") {
+assign_level_venues <- function(pop, p_member, system, totals) {
   ids <- select_members(pop, p_member, totals)
   ids <- ids[sample.int(length(ids))]
   age <- pop$age[ids]
 
+  # level of each member from their single-year age (NA = no level fits)
   lvl <- rep(NA_integer_, length(ids))
   for (l in seq_len(nrow(system))) {
     lvl[age >= system$age_min[l] & age <= system$age_max[l]] <- l
   }
+  # members older (or younger) than every level are staff: they are spread
+  # over the levels in proportion to each level's number of students (all
+  # levels equally if there are no students at all)
   staff <- which(is.na(lvl))
   if (length(staff)) {
     n_students <- tabulate(lvl[!is.na(lvl)], nbins = nrow(system))
@@ -384,6 +473,9 @@ assign_level_venues <- function(pop, p_member, system, totals = "poisson") {
                              prob = w)
   }
 
+  # each level is split into venues of its own size; venue ids continue
+  # across levels (level 1 gets 1..n1, level 2 gets n1+1.., ...), and the
+  # level of every venue is remembered for reporting and plots
   venue <- rep(NA_integer_, pop$N)
   venue_level <- character(0)
   next_id <- 0L
@@ -400,14 +492,27 @@ assign_level_venues <- function(pop, p_member, system, totals = "poisson") {
   venue
 }
 
+# -----------------------------------------------------------------------------
+# venue_targets(): contact targets for the members of a setting
+#
+# C_set:    the setting's reciprocal target matrix (mean contacts per PERSON)
+# p_member: membership share per age group
+# returns   N x K target matrix; non-members get 0
+#
+# Only members make contacts in the setting, so each member must carry the
+# contacts of the whole age group: per-member targets = C_set[g, h] / p_g.
+# (Members are N_g p_g people, and N_g p_g * C_set[g, h] / p_g = N_g C_set
+# [g, h], the setting's total.)
+#
 # per-member target matrix: rows divided by membership share.
 # Targets are drawn once over ALL members (block draw, so slots g->h equal
 # h->g exactly), not per venue: capping at a small venue's size would drop
 # slots (a 3-person workplace cannot hold ~12 contacts each). The venue then
 # restricts the first pass of the sampler; spillover places what is left.
-venue_targets <- function(pop, venue, C_set, p_member, totals = "poisson") {
+venue_targets <- function(pop, venue, C_set, p_member, totals) {
   Cm <- C_set / p_member                         # row g / p_g
   target <- matrix(0L, pop$N, pop$K, dimnames = list(NULL, pop$lev))
+  # block draw over all members together (00_people.R)
   mem <- which(!is.na(venue))
   target[mem, ] <- draw_targets_blocks(pop$group[mem], Cm, totals)
   target
@@ -417,27 +522,56 @@ venue_targets <- function(pop, venue, C_set, p_member, totals = "poisson") {
 # all settings on one household-based population
 #   venue_spec: list(School = list(sizes = ..., max_size = ...), Work = ...)
 #   spillover:  after the within-venue pass, fill leftover slots across venues
+#
+# pop:          households_population() output
+# D_list:       survey matrices per setting (setting_matrices())
+# rho_boost:    closure strength per setting, e.g.
+#               list(Household = 0, School = 100, Work = 100, Other = 10)
+# ep, cut_fun:  survey data and age grouping (for membership_probs())
+# venue_spec:   one entry per setting that has venues (other than
+#               Household), either
+#                 list(system = SCHOOL_SYSTEM_US)     venues by school level
+#                 list(sizes = 73, max_size = Inf)     venues of one size
+#               a setting not in venue_spec (Other) has no venues
+# order:        build order; earlier settings get first pick of each pair
+# spillover:    after the within-venue pass, fill leftover slots across
+#               venues of the same setting
+# totals:       "expected" (used in the scripts) or "poisson": how block
+#               totals and memberships are rounded
+# membership_floor: minimum membership share per age group
+#               (membership_probs())
+# rho_baseline, person_order, block_order, freeze_nn: sampler settings,
+#               passed to build_network()
+# All of these come from 00_config.R; none has a default here.
+# returns       a named list of layers (nets), one per setting. Each net also
+#               carries: venue_id (venue per person), within_venue (contact
+#               slots filled inside venues, before spillover), p_member, C
+#               (its reciprocal target), setting and age.
 # -----------------------------------------------------------------------------
 build_venue_layers <- function(pop, D_list, rho_boost, ep, cut_fun,
-                               venue_spec,
-                               order = c("Household", "School", "Work",
-                                         "Other"),
-                               spillover = TRUE, rho_baseline = 1,
-                               totals = c("poisson", "expected"),
+                               venue_spec, order, spillover,
+                               rho_baseline, totals, membership_floor,
+                               person_order, block_order, freeze_nn,
                                verbose = FALSE) {
-  totals <- match.arg(totals)
+  totals <- match.arg(totals, c("poisson", "expected"))
+  # excl[[i]]: everyone person i is already connected to in an earlier
+  # layer; passed to the sampler so no pair gets a second setting
   excl   <- replicate(pop$N, integer(0), simplify = FALSE)
   layers <- list()
 
   for (L in order) {
+    # target for this setting, made reciprocal for the population's
+    # actual group sizes
     C_L <- symmetrize_C(D_list[[L]], pop$N_g)
 
+    # targets and venues by kind of setting
     if (L == "Household") {
       target <- pop$hh_target
       venue  <- pop$hh
       p_mem  <- NULL
     } else if (L %in% names(venue_spec)) {
-      p_mem  <- membership_probs(ep, cut_fun, pop$lev, L)
+      p_mem  <- membership_probs(ep, cut_fun, pop$lev, L,
+                                 floor_p = membership_floor)
       venue  <- if (!is.null(venue_spec[[L]]$system))
         assign_level_venues(pop, p_mem, venue_spec[[L]]$system, totals) else
         assign_venues(pop, p_mem, venue_spec[[L]]$sizes,
@@ -449,20 +583,32 @@ build_venue_layers <- function(pop, D_list, rho_boost, ep, cut_fun,
       p_mem  <- NULL
     }
 
+    # first pass: contacts only inside each person's venue (households,
+    # schools, workplaces), never with someone from an earlier layer
     net <- build_people(pop$group, target, K = pop$K)
     net$exclude <- excl
     net$venue   <- venue
     build_network(net, rho_baseline = rho_baseline,
-                  rho_boost = rho_boost[[L]], verbose = verbose)
+                  rho_boost = rho_boost[[L]], person_order = person_order,
+                  block_order = block_order, freeze_nn = freeze_nn,
+                  verbose = verbose)
 
     # contacts placed inside the venue, before any spillover
     net$within_venue <- sum(realized_counts(net))
+    # spillover pass (School / Work): run the sampler again on the same
+    # layer without the venue restriction, so slots a venue could not hold
+    # are filled with members of other venues. Households are complete
+    # groups and never need it.
     if (!is.null(venue) && spillover && L != "Household") {
       net$venue <- NULL
       build_network(net, rho_baseline = rho_baseline,
-                    rho_boost = rho_boost[[L]], verbose = verbose)
+                    rho_boost = rho_boost[[L]],
+                    person_order = person_order,
+                    block_order = block_order, freeze_nn = freeze_nn,
+                    verbose = verbose)
     }
 
+    # tidy up the working fields and keep what later steps need
     net$exclude   <- NULL
     net$venue     <- NULL
     net$venue_id  <- venue
@@ -472,6 +618,7 @@ build_venue_layers <- function(pop, D_list, rho_boost, ep, cut_fun,
     net$age       <- pop$age
     layers[[L]]   <- net
 
+    # add this layer's contacts to the exclusion lists for later layers
     for (p in net$people) {
       js <- unlist(p$contacts)
       if (length(js)) excl[[p$id]] <- c(excl[[p$id]], js)

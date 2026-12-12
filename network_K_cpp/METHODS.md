@@ -419,7 +419,12 @@ household is complete.
 
 ## 8. Implementation
 
-The code uses R 4.5 with data.table, igraph, quadprog and ggplot2. The
+The code uses R 4.5 with data.table, igraph, quadprog and ggplot2. Every
+file input and model setting (survey and Census files, age groups,
+population size and seed, household-fit and venue settings, closure
+strengths, validation thresholds) is set in one file,
+`network_K_cpp/00_config.R`, so the model can be re-run in a new context
+by editing that file alone. The
 sampler is written in C++ (Rcpp) and uses R's random number stream exactly
 as the R version does (R's own `sample.int` algorithms for permutations and for weighted
 sampling without replacement, including `revsort`). For a given seed the C++

@@ -26,22 +26,32 @@ suppressPackageStartupMessages({
   library(igraph)
 })
 
+# Function files (nothing runs until called). 01_sampler.R compiles the
+# C++ sampler the first time it is sourced in a session.
+# 00_config.R holds every file input and model decision (list `cfg`)
+source("network_K_cpp/00_config.R")
 for (f in c("00_people.R", "01_sampler.R", "02_validate.R", "06_epistorm.R",
-            "07_layers.R", "09_venues.R", "10_layer_report.R",
-            "venue_sizes.R", "school_system_us.R")) {
+            "07_layers.R", "09_venues.R", "10_layer_report.R")) {
   source(file.path("network_K_cpp", f))
 }
 
-# same settings as vignette_100k.Rmd
-n_people    <- 100000
-seed        <- 12245
-rho_boost   <- list(Household = 0, School = 100, Work = 100, Other = 10)
-layer_order <- c("Household", "School", "Work", "Other")
-venue_spec  <- list(School = list(system = SCHOOL_SYSTEM_US),
-                    Work   = list(sizes = WORK_MEDIAN_SIZE, max_size = Inf))
-lambda_hh   <- 1e-5
+# -----------------------------------------------------------------------------
+# PARAMETERS: from 00_config.R, the same settings the vignette uses
+# -----------------------------------------------------------------------------
+# The vignette and this script both read 00_config.R, so the figures and
+# the numbers in METHODS.md describe the same population. See 00_config.R
+# for what each parameter does.
+n_people    <- cfg$n_people
+seed        <- cfg$seed
+rho_boost   <- cfg$rho_boost
+layer_order <- cfg$layer_order
+venue_spec  <- cfg$venue_spec
+lambda_hh   <- cfg$hh_lambda
 
-out_dir <- "network_K_cpp/figures/methods"
+# All figures go to figures/methods/, which METHODS.md refers to.
+# save_png(): save a ggplot at a fixed size (inches) and 200 dpi on a
+# white background, so the PDF looks the same on every run.
+out_dir <- cfg$methods_fig_dir
 dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
 save_png <- function(p, name, width, height) {
   ggsave(file.path(out_dir, name), p, width = width, height = height,
@@ -51,34 +61,48 @@ save_png <- function(p, name, width, height) {
 # -----------------------------------------------------------------------------
 # build
 # -----------------------------------------------------------------------------
-ep      <- load_epistorm()
-cut_fun <- make_cut_fun(CUT_BREAKS_02)
+# The full model, as in the vignette: survey matrices, household fit,
+# households and people, then the four settings. With 100,000 people
+# this takes about 10-20 seconds.
+ep      <- load_epistorm(cfg$survey_dir, cfg$survey_resp_file,
+                         cfg$survey_cont_file)
+cut_fun <- make_cut_fun(cfg$cut_breaks)
 lev     <- levels(cut_fun(0:100))
 K       <- length(lev)
-D_list  <- setting_matrices(ep, cut_fun, lev)
-census  <- census_by_cut(cut_fun)
+D_list  <- setting_matrices(ep, cut_fun, lev, cfg$settings)
+census  <- census_by_cut(cut_fun, cfg$census_file)
 props   <- cut_props(census, lev)
 
-tmpl <- household_templates(ep, cut_fun, lev)
+tmpl <- household_templates(ep, cut_fun, lev, max_size = cfg$hh_max_size)
 fit  <- fit_households(tmpl, props, symmetrize_C(D_list$Household, props),
-                       lambda = lambda_hh)
+                       lambda = lambda_hh, w_people = cfg$hh_w_people)
 
 set.seed(seed)
 pop <- households_population(n_people, tmpl, fit$y, census, lev)
 layers <- build_venue_layers(pop, D_list, rho_boost, ep, cut_fun, venue_spec,
-                             order = layer_order, spillover = TRUE,
-                             totals = "expected")
+                             order = layer_order,
+                             spillover = cfg$spillover,
+                             rho_baseline = cfg$rho_baseline,
+                             totals = cfg$block_totals,
+                             membership_floor = cfg$membership_floor,
+                             person_order = cfg$person_order,
+                             block_order = cfg$block_order,
+                             freeze_nn = cfg$freeze_nn)
+# survey, target and simulated matrices per setting, and the standard
+# validation plots (layer_plots() in 10_layer_report.R)
 mats <- layer_matrices(layers, D_list, pop$age, pop$N_g, cut_fun, lev)
 all_long <- layer_long(mats, lev)
 pl <- layer_plots(all_long, sprintf(", N = %s", format(pop$N, big.mark = ",")))
 cat("Population", pop$N, "\n")
 
+# 17 age-group labels per axis: small, rotated text keeps them readable
 small_axes <- theme(axis.text.x = element_text(angle = 90, hjust = 1, size = 5),
                     axis.text.y = element_text(size = 5))
 
 # -----------------------------------------------------------------------------
 # survey matrices
 # -----------------------------------------------------------------------------
+# Figure 1 of METHODS.md: the Epistorm-Mix matrices themselves
 surv <- all_long[what == "data (02_EpistormMix)"]
 p_surv <- ggplot(surv) +
   geom_tile(aes(resp_grp, cont_grp, fill = ncont)) +
@@ -93,6 +117,9 @@ save_png(p_surv, "fig_survey_matrices.png", 13, 3.6)
 # -----------------------------------------------------------------------------
 # validation
 # -----------------------------------------------------------------------------
+# Matrices, differences, per-cell scatter and row sums. Titles are
+# removed because METHODS.md gives each figure a caption. The difference
+# figure's panel titles are shortened so they fit their columns.
 save_png(pl$heat + labs(title = NULL) + small_axes,
          "fig_validation_heat.png", 10, 11.5)
 short_vs <- c(
@@ -106,6 +133,8 @@ save_png(pl$scatter + labs(title = NULL), "fig_validation_scatter.png", 13, 3.2)
 save_png(pl$rows + labs(title = NULL) + small_axes,
          "fig_validation_rows.png", 13, 3.8)
 
+# Share of each age group with any contact in each setting: the survey
+# (weighted share of respondents) vs the simulated population.
 any_tab <- rbindlist(lapply(layer_order, function(L) {
   sv  <- membership_probs(ep, cut_fun, lev, L, floor_p = 0)
   deg <- rowSums(realized_counts(layers[[L]]))
@@ -131,11 +160,14 @@ p_sp <- ggplot(sp_age, aes(age_group, spillover_pct, fill = setting)) +
   labs(x = "Age group", y = "% of contacts that are spillover", fill = NULL) +
   theme_bw() + small_axes + theme(legend.position = "bottom")
 save_png(p_sp, "fig_spillover_age.png", 10, 3.6)
+# the tables quoted in the Results section of METHODS.md
 spill_tab   <- spillover_summary(layers)
 spill_level <- spillover_summary(layers, by = "level")
 print(spill_tab); print(spill_level)
 
 # population: ages and household sizes
+# Age distribution (simulated vs Census) and people by household size
+# (simulated vs survey); the two panels are saved side by side.
 age_check <- data.table(grp = factor(lev, levels = lev),
                         `2024 Census` = as.numeric(props),
                         simulated = as.numeric(pop$N_g / pop$N))
@@ -165,6 +197,9 @@ dev.off()
 # -----------------------------------------------------------------------------
 # network pictures (small population): 12_plot_layers.R
 # -----------------------------------------------------------------------------
+# 12_plot_layers.R builds its own small population (about 600 people)
+# and saves fig_networks.png and fig_network_combined.png. It reuses
+# some variable names (pop, layers), so it is run last.
 source("network_K_cpp/12_plot_layers.R")
 cat("Figures in", out_dir, ":\n")
 print(list.files(out_dir))
