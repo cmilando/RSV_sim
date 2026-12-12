@@ -1302,6 +1302,7 @@ span.underline{text-decoration: underline;}
 div.column{display: inline-block; vertical-align: top; width: 50%;}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 ul.task-list{list-style: none;}
+.display.math{display: block; text-align: center; margin: 0.5rem auto;}
 </style>
 
 <style type="text/css">code{white-space: pre;}</style>
@@ -1860,7 +1861,7 @@ build_time &lt;- system.time(
                                freeze_nn = cfg$freeze_nn)
 )
 build_time[[&quot;elapsed&quot;]]</code></pre>
-<pre><code>## [1] 10.105</code></pre>
+<pre><code>## [1] 9.637</code></pre>
 <p>Basic checks: each layer’s bookkeeping is consistent, no pair appears
 in two settings, and every household is a complete group.</p>
 <pre class="r"><code># Each line stops the vignette with an error if its check fails.
@@ -2392,15 +2393,6 @@ $(document).ready(function ()  {
 });
 </script>
 
-<!-- dynamically load mathjax for compatibility with self-contained -->
-<script>
-  (function () {
-    var script = document.createElement("script");
-    script.type = "text/javascript";
-    script.src  = "https://mathjax.rstudio.com/latest/MathJax.js?config=TeX-AMS-MML_HTMLorMML";
-    document.getElementsByTagName("head")[0].appendChild(script);
-  })();
-</script>
 
 </body>
 </html>
