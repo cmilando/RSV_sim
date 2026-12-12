@@ -64,8 +64,11 @@ build_layers <- function(pop, D_list, rho_boost,
 
   for (L in order) {
     C_L <- symmetrize_C(D_list[[L]], pop$N_g)
-    target <- if (targets == "block") draw_targets_blocks(pop$group, C_L, totals) else
+    target <- if (targets == "block") {
+      draw_targets_blocks(pop$group, C_L, totals)
+    } else {
       draw_targets(pop$group, C_L)
+    }
 
     net <- build_people(pop$group, target, K = pop$K)
     if (no_overlap) net$exclude <- excl

@@ -80,8 +80,8 @@ struct Sampler {
   std::vector<std::vector<int>> ids_in_group;
 
   double rho_baseline;                          // base weight of a candidate
-  std::vector<double> rho;                      // K x K boost, column-major:
-                                                //   rho[g + h * K] = rho_boost[g, h]
+  // K x K boost, column-major: rho[g + h * K] = rho_boost[g, h]
+  std::vector<double> rho;
   bool block_random;                            // random order of groups h?
   bool freeze_nn;                               // nn counts once per person?
 
@@ -391,7 +391,7 @@ List build_network_cpp(IntegerVector ids, IntegerVector group,
                        Nullable<IntegerVector> venue = R_NilValue,
                        Nullable<List> exclude = R_NilValue) {
   Sampler s;
-  s.N = group.size();
+  s.N = static_cast<int>(group.size());
   s.K = remaining.ncol();
   if (remaining.nrow() != s.N) stop("remaining must have one row per person");
   if (rho_boost.nrow() != s.K || rho_boost.ncol() != s.K)

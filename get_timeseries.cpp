@@ -1,3 +1,22 @@
+// ////////////////////////////////////////////////////////////////////////////
+// HOURLY SEIR SIMULATION ON A CONTACT NETWORK
+//
+// Changed from the venue version (git history before this edit): a person's
+// infection pressure now comes from their OWN CONTACTS in the setting they
+// are in (from the contact table built in network_K_cpp/), not from everyone
+// who shares their household / work / school / community id.
+//
+//   p = (contacts in this setting who are infected and at the same
+//        location) / (contacts in this setting)
+//
+// Settings map onto the existing locations: Household -> 0 home,
+// Work -> 1 work, School -> 2 school, Other -> 3 community.
+// Each person has one MicroEnvironment per setting (their contact
+// neighbourhood, ego_id = that person). Person::update_state() and the SEIR
+// logic are unchanged. Household / work / school venue ids are still read
+// from df, for the time-activity pattern and for the *_conc tracking outputs.
+// ////////////////////////////////////////////////////////////////////////////
+
 #include <Rcpp.h>
 #include <array>
 #include <vector>
@@ -71,9 +90,9 @@ struct Person {
   int location                = 0;
   int incidence_location      = -1;
 
-  int timesteps_for_incubation = 24 * (double) incubation_days;
-  int timesteps_for_recovery  = 24 * (double) recovery_days;
-  int timesteps_for_waning_recovery = 24 * (double) waning_recovery_days;
+  int timesteps_for_incubation = 24 * incubation_days;
+  int timesteps_for_recovery  = 24 * recovery_days;
+  int timesteps_for_waning_recovery = 24 * waning_recovery_days;
 
   int incubation_counter      = timesteps_for_incubation;
   int recovery_counter        = timesteps_for_recovery;
@@ -278,16 +297,22 @@ struct MicroEnvironment {
   // ---------------------
   // INTERNAL
   // ---------------------
-  int hourly_decay_rate = hourly_r(decay_days);
+  // (was `int`, which truncated the rate to 0 so the lingering pressure
+  //  never decayed)
+  double hourly_decay_rate = hourly_r(decay_days);
   int timesteps_for_decay = 24 * decay_days;
   int decay_counter = timesteps_for_decay;
   //
   bool zone_is_infected = false;
   //
+  // ego_id >= 0: this is person ego_id's contact neighbourhood in one setting
+  // (member_ids = their contacts) and only the ego is updated.
+  // ego_id == -1: a venue (household / work / school); used for tracking.
+  int ego_id = -1;
   std::vector<int> member_ids;
   int n_members = 0;
-  double total_p_members_infected;
-  int last_n_members_infected;
+  double total_p_members_infected = 0.0;
+  int last_n_members_infected = 0;
 
   // ---------------------
   // METHODS
@@ -315,6 +340,7 @@ struct MicroEnvironment {
       int hour_i,
       std::vector<Person>& people // pass by reference so you aren't copying it
   ) {
+    (void) hour_i;   // not used; kept so the call signature stays the same
 
     // Simplifying this
     // if more than R0 math % of people are in this place, its infected
@@ -348,7 +374,8 @@ struct MicroEnvironment {
     }
 
     // the overall size regardless of location
-    total_p_members_infected =
+    // (a person can have no contacts in a setting: then nothing is infected)
+    total_p_members_infected = (n_members == 0) ? 0.0 :
       (double) (n_members_infected + non_local_infected_members) /
         (double) n_members;
 
@@ -423,13 +450,34 @@ struct MicroEnvironment {
     }
 
     // then update the status of each person
-    for(int pi = 0; pi < n_members; pi++) {
-      person_id = member_ids[pi];
-      if(people[person_id].location == location) {
-        people[person_id].update_state(p_members_infected);
+    if(ego_id >= 0) {
+      // contact neighbourhood: only the ego, if they are in this setting now
+      // (called even with no contacts, so their SEIR counters keep running)
+      if(people[ego_id].location == location) {
+        people[ego_id].update_state(p_members_infected);
+      }
+    } else {
+      for(int pi = 0; pi < n_members; pi++) {
+        person_id = member_ids[pi];
+        if(people[person_id].location == location) {
+          people[person_id].update_state(p_members_infected);
+        }
       }
     }
 
+  };
+
+  // ********************************************************
+  // ** fraction of members infected, without updating anyone
+  // ** (venue tracking outputs)
+  // ********************************************************
+  void track_state(std::vector<Person>& people) {
+    int n_inf = 0;
+    for(int pi = 0; pi < n_members; pi++) {
+      if(people[member_ids[pi]].SEIR_status == 2) n_inf++;
+    }
+    total_p_members_infected = (n_members == 0) ? 0.0 :
+      (double) n_inf / (double) n_members;
   };
 
   // *********************************************
@@ -447,10 +495,14 @@ struct MicroEnvironment {
 };
 
 // **************************************************************************//
+// contacts (NEW): integer matrix, one row per contact: from, to (0-based
+// person ids, as in df column 0) and setting (0 Household, 1 Work, 2 School,
+// 3 Other). commIDs_to_track are PERSON ids (see the tracking outputs).
 // [[Rcpp::export]]
 List get_timeseries(
     IntegerMatrix df,
     IntegerMatrix time_activity,
+    IntegerMatrix contacts,
     int n_days,
     double transmission_probability,
     int virus_decay_days,
@@ -475,16 +527,18 @@ List get_timeseries(
   const int n_ages = 100 + 1; //0 to 100
 
   // these are zero indexed, so add 1 to get max
+  // (community ids are all -1 with the contact network: Other contacts come
+  //  from the contact table, so there are no community venues)
   const int n_hh          = Rcpp::max(df(_, 2)) + 1;
   const int n_work        = Rcpp::max(df(_, 3)) + 1;
   const int n_schools     = Rcpp::max(df(_, 4)) + 1;
-  const int n_communities = Rcpp::max(df(_, 5)) + 1;
+  const int n_settings    = 4;   // 0 Household, 1 Work, 2 School, 3 Other
 
-  const int ntrack_people = personIDs_to_track.size();
-  const int ntrack_hh = hhIDs_to_track.size();
-  const int ntrack_ww = workIDs_to_track.size();
-  const int ntrack_ss = schoolIDs_to_track.size();
-  const int ntrack_cc = commIDs_to_track.size();
+  const int ntrack_people = static_cast<int>(personIDs_to_track.size());
+  const int ntrack_hh = static_cast<int>(hhIDs_to_track.size());
+  const int ntrack_ww = static_cast<int>(workIDs_to_track.size());
+  const int ntrack_ss = static_cast<int>(schoolIDs_to_track.size());
+  const int ntrack_cc = static_cast<int>(commIDs_to_track.size());
 
   // ----------------------------------------------
   // **** TRACKING MATRICES *****
@@ -528,7 +582,7 @@ List get_timeseries(
     // pick a time-activity pattern
     std::vector<int> ta(24);
 
-    for(int hi = 0; hi < 23; hi++) {
+    for(int hi = 0; hi < 24; hi++) {   // (was < 23: hour 23 never set)
       if(df(i, 3) > -1) { // has a work id
         ta[hi] = time_activity(hi, 1);
       } else if(df(i, 4) > -1) { // use the school location
@@ -563,10 +617,10 @@ List get_timeseries(
   Rcpp::Rcout << "Environment objects\n";
 
   // lists of Environments
+  // venues: only used for the *_conc tracking outputs
   std::vector<MicroEnvironment> households;
   std::vector<MicroEnvironment> workplaces;
   std::vector<MicroEnvironment> schools;
-  std::vector<MicroEnvironment> communities;
 
   // Make each blank one
   // location = 0: Home, 1: Work, 2: School, 3: Community
@@ -594,24 +648,35 @@ List get_timeseries(
     );
   }
 
-  for(int i = 0; i < n_communities; i++) {
-    communities.emplace_back(
-      i,    // id
-      3,    // location
-      virus_decay_days // how long can the virus last in the air
-    );
-  }
-
-  // now add people
+  // now add people to the venues
   // only add if the ID is greater than 0
   Rcpp::Rcout << "Add agents to environments\n";
-  // int i = 0;
-  // if(df(i, 2) >= 0) households[df(i, 2)].add_person_id(i);
   for (int i = 0; i < n_people; ++i) {
     if(df(i, 2) >= 0) households[df(i, 2)].add_person_id(i);
     if(df(i, 3) >= 0) workplaces[df(i, 3)].add_person_id(i);
     if(df(i, 4) >= 0) schools[df(i, 4)].add_person_id(i);
-    if(df(i, 5) >= 0) communities[df(i, 5)].add_person_id(i);
+  }
+
+  // contact neighbourhoods: one per person per setting,
+  // index = person * n_settings + setting
+  Rcpp::Rcout << "Contact neighbourhoods\n";
+  std::vector<MicroEnvironment> neighbourhoods;
+  neighbourhoods.reserve((size_t) n_people * n_settings);
+  for (int i = 0; i < n_people; ++i) {
+    for (int st = 0; st < n_settings; ++st) {
+      neighbourhoods.emplace_back(i, st, virus_decay_days);
+      neighbourhoods.back().ego_id = i;
+    }
+  }
+  // each contact goes into both people's neighbourhood for its setting
+  for (int ei = 0; ei < contacts.nrow(); ++ei) {
+    int a = contacts(ei, 0), b = contacts(ei, 1), st = contacts(ei, 2);
+    if(a < 0 || a >= n_people || b < 0 || b >= n_people ||
+       st < 0 || st >= n_settings) {
+      Rcpp::stop("contact table: id or setting out of range");
+    }
+    neighbourhoods[(size_t) a * n_settings + st].add_person_id(b);
+    neighbourhoods[(size_t) b * n_settings + st].add_person_id(a);
   }
 
   // ----------------------------------------------
@@ -670,24 +735,11 @@ List get_timeseries(
       }
 
       // ***********************
-      // ALL HOUSEHOLDS
-      for(int hh_i = 0; hh_i < n_hh; hh_i++) {
-        households[hh_i].update_state(hour_i, people);
-      }
-
-      // ALL WORK
-      for(int ww_i = 0; ww_i < n_work; ww_i++) {
-        workplaces[ww_i].update_state(hour_i, people);
-      }
-
-      // ALL SCHOOL
-      for(int ss_i = 0; ss_i < n_schools; ss_i++) {
-        schools[ss_i].update_state(hour_i, people);
-      }
-
-      // ALL COMMUNITY
-      for(int cc_i = 0; cc_i < n_communities; cc_i++) {
-        communities[cc_i].update_state(hour_i, people);
+      // ALL CONTACT NEIGHBOURHOODS (every person, every setting): each one
+      // updates its lingering state, and updates its ego if the ego is in
+      // that setting now, so every person is updated exactly once per hour
+      for(size_t ni = 0; ni < neighbourhoods.size(); ni++) {
+        neighbourhoods[ni].update_state(hour_i, people);
       }
 
       // ***********************
@@ -698,21 +750,28 @@ List get_timeseries(
         seir_mat(timestep, ti) = people[this_id].SEIR_status;
         person_location_mat(timestep, ti) = people[this_id].location;
       }
+      // venues: fraction of members infected
       for(int ti = 0; ti < ntrack_hh; ti ++) {
         this_id = hhIDs_to_track[ti];
+        households[this_id].track_state(people);
         hh_mat(timestep, ti) = households[this_id].total_p_members_infected;
       }
       for(int ti = 0; ti < ntrack_ww; ti ++) {
         this_id = workIDs_to_track[ti];
+        workplaces[this_id].track_state(people);
         ww_mat(timestep, ti) = workplaces[this_id].total_p_members_infected;
       }
       for(int ti = 0; ti < ntrack_ss; ti ++) {
         this_id = schoolIDs_to_track[ti];
+        schools[this_id].track_state(people);
         ss_mat(timestep, ti) = schools[this_id].total_p_members_infected;
       }
+      // "community": there are no community venues, so commIDs_to_track are
+      // PERSON ids and this is the fraction of their Other contacts infected
       for(int ti = 0; ti < ntrack_cc; ti ++) {
         this_id = commIDs_to_track[ti];
-        cc_mat(timestep, ti) = communities[this_id].total_p_members_infected;
+        size_t nb = (size_t) this_id * n_settings + 3;   // Other setting
+        cc_mat(timestep, ti) = neighbourhoods[nb].total_p_members_infected;
       }
 
       // ***********************

@@ -56,8 +56,11 @@ build_layers <- function(pop, D_list, rho_boost,
                          totals = c("poisson", "expected"),
                          person_order = "random", block_order = "random",
                          verbose = FALSE) {
+
   targets <- match.arg(targets)
+
   totals  <- match.arg(totals)
+
   stopifnot(all(order %in% names(D_list)), all(order %in% names(rho_boost)))
 
   excl   <- replicate(pop$N, integer(0), simplify = FALSE)
@@ -65,8 +68,11 @@ build_layers <- function(pop, D_list, rho_boost,
 
   for (L in order) {
     C_L <- symmetrize_C(D_list[[L]], pop$N_g)
-    target <- if (targets == "block") draw_targets_blocks(pop$group, C_L, totals) else
+    target <- if (targets == "block") {
+      draw_targets_blocks(pop$group, C_L, totals)
+    } else {
       draw_targets(pop$group, C_L)
+    }
 
     net <- build_people(pop$group, target, K = pop$K)
     if (no_overlap) net$exclude <- excl

@@ -1569,7 +1569,8 @@ setting</h2>
 the weighted number of contacts each age group reports with each other
 age group, divided by that group’s weighted number of respondents.
 Contacts with a missing setting or age are dropped, as in 02.</p>
-<pre class="r"><code>D_list &lt;- setting_matrices(ep, cut_fun, lev)   # Household, School, Work, Other, Total
+<pre class="r"><code># Household, School, Work, Other, Total
+D_list &lt;- setting_matrices(ep, cut_fun, lev)
 sapply(D_list, dim)</code></pre>
 <pre><code>##      Household School Work Other Total
 ## [1,]        17     17   17    17    17
@@ -1813,7 +1814,7 @@ where each reported contact has one setting.</p>
                                totals = &quot;expected&quot;)
 )
 build_time[[&quot;elapsed&quot;]]</code></pre>
-<pre><code>## [1] 9.814</code></pre>
+<pre><code>## [1] 9.639</code></pre>
 <p>Basic checks: each layer’s bookkeeping is consistent, no pair appears
 in two settings, and every household is a complete group.</p>
 <pre class="r"><code>for (L in names(layers)) check_integrity(layers[[L]])
@@ -2078,7 +2079,8 @@ kable(venue_diag[spillover_summary(layers), on = &quot;setting&quot;])</code></p
 </tr>
 </tbody>
 </table>
-<pre class="r"><code>sp_age &lt;- spillover_summary(layers, by = &quot;age&quot;)[setting %in% c(&quot;School&quot;, &quot;Work&quot;)]
+<pre class="r"><code>sp_age &lt;- spillover_summary(layers, by = &quot;age&quot;)[
+  setting %in% c(&quot;School&quot;, &quot;Work&quot;)]
 ggplot(sp_age, aes(age_group, spillover_pct, fill = setting)) +
   geom_col(position = &quot;dodge&quot;) +
   labs(x = &quot;Age group&quot;, y = &quot;% of contacts that are spillover&quot;, fill = NULL) +

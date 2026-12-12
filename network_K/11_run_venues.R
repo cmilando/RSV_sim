@@ -37,13 +37,15 @@ source("network_K/07_layers.R")
 source("network_K/09_venues.R")
 source("network_K/10_layer_report.R")
 source("network_K/venue_sizes.R")
-source("network_K/school_system_us.R")   # school levels (edit for other countries)
+# school levels (edit for other countries)
+source("network_K/school_system_us.R")
 
 # -----------------------------------------------------------------------------
 # PARAMETERS
 # -----------------------------------------------------------------------------
 cut_breaks <- CUT_BREAKS_02
-Npeople    <- 5000          # approximate: the population is the household members
+# approximate: the population is the household members
+Npeople    <- 5000
 seed       <- 12245
 
 lambda_hh  <- 1e-5          # pull of the household fit toward the survey mix
@@ -88,7 +90,8 @@ props  <- cut_props(census, lev)
 # 2. households
 # -----------------------------------------------------------------------------
 tmpl <- household_templates(ep, cut_fun, lev)
-C_hh <- symmetrize_C(D_list$Household, props)       # reciprocal for Census shares
+# reciprocal for the Census shares
+C_hh <- symmetrize_C(D_list$Household, props)
 fit  <- fit_households(tmpl, props, C_hh, lambda = lambda_hh)
 cat(sprintf(paste0("Household fit: %d of %d survey compositions used; people ",
                    "per age group %.3f-%.3f of Census; cor(fit, target) %.4f, ",
@@ -138,7 +141,8 @@ venue_diag <- rbindlist(lapply(layer_order, function(L) {
     members      = if (is.null(v)) NA else sum(!is.na(v)),
     mean_venue_size_per_member = if (is.null(v)) NA else
       round(mean(table(v)[as.character(v[!is.na(v)])]), 1),
-    share_within_venue = if (is.null(v)) NA else round(net$within_venue / real, 3)
+    share_within_venue = if (is.null(v)) NA else
+      round(net$within_venue / real, 3)
   )
 }))
 cat("\n######## venues ########\n")
@@ -154,7 +158,8 @@ school_levels <- rbindlist(lapply(SCHOOL_SYSTEM_US$level, function(l) {
   mem <- which(!is.na(v) & vlev[v] == l)
   touch <- e_sch$from %in% mem | e_sch$to %in% mem
   data.table(level = l,
-             venue_size = SCHOOL_SYSTEM_US$venue_size[SCHOOL_SYSTEM_US$level == l],
+             venue_size =
+               SCHOOL_SYSTEM_US$venue_size[SCHOOL_SYSTEM_US$level == l],
              members = length(mem),
              venues = uniqueN(v[mem]),
              contacts = sum(touch),

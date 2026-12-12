@@ -37,13 +37,15 @@ source("network_K_cpp/07_layers.R")
 source("network_K_cpp/09_venues.R")
 source("network_K_cpp/10_layer_report.R")
 source("network_K_cpp/venue_sizes.R")
-source("network_K_cpp/school_system_us.R")   # school levels (edit for other countries)
+# school levels (edit for other countries)
+source("network_K_cpp/school_system_us.R")
 
 # -----------------------------------------------------------------------------
 # PARAMETERS
 # -----------------------------------------------------------------------------
 cut_breaks <- CUT_BREAKS_02
-Npeople    <- 5000          # approximate: the population is the household members
+# approximate: the population is the household members
+Npeople    <- 5000
 seed       <- 12245
 
 lambda_hh  <- 1e-5          # pull of the household fit toward the survey mix
@@ -88,7 +90,8 @@ props  <- cut_props(census, lev)
 # 2. households
 # -----------------------------------------------------------------------------
 tmpl <- household_templates(ep, cut_fun, lev)
-C_hh <- symmetrize_C(D_list$Household, props)       # reciprocal for Census shares
+# reciprocal for the Census shares
+C_hh <- symmetrize_C(D_list$Household, props)
 fit  <- fit_households(tmpl, props, C_hh, lambda = lambda_hh)
 cat(sprintf(paste0("Household fit: %d of %d survey compositions used; people ",
                    "per age group %.3f-%.3f of Census; cor(fit, target) %.4f, ",
@@ -135,7 +138,8 @@ venue_diag <- rbindlist(lapply(layer_order, function(L) {
              members = if (is.null(v)) NA else sum(!is.na(v)))
 }))
 spill <- spillover_summary(layers)
-cat("\n######## venues and spillover (contacts between different venues) ########\n")
+cat("\n######## venues and spillover",
+    "(contacts between different venues) ########\n")
 print(venue_diag[spill, on = "setting"])
 cat("\n######## spillover by school level ########\n")
 print(spillover_summary(layers, by = "level"))

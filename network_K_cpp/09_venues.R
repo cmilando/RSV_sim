@@ -110,7 +110,8 @@ household_templates <- function(ep, cut_fun, lev, max_size = 12) {
   # collapse identical make-ups: one row per distinct composition, frequency
   # = sum of weight / size over the respondents who have it
   comp_key <- apply(M, 1, paste, collapse = ",")
-  agg <- data.table(comp_key = comp_key, w = w_hh)[, .(freq = sum(w)), by = comp_key]
+  agg <- data.table(comp_key = comp_key, w = w_hh)[
+    , .(freq = sum(w)), by = comp_key]
   Mt <- do.call(rbind, lapply(strsplit(agg$comp_key, ","), as.integer))
   colnames(Mt) <- lev
   list(M = Mt, size = rowSums(Mt), freq = agg$freq / sum(agg$freq))
@@ -138,7 +139,7 @@ clique_contacts <- function(m) {
 # Conditions (both linear in y):
 #   people per age group:  sum_t y[t] M[t, g]                  = props[g]
 #   household contacts:    sum_t y[t] clique_contacts(M[t,])[g,h]
-#                                                              = props[g] C_hh[g,h]
+#                            = props[g] C_hh[g,h]
 # Each row is divided by props[g], so people rows equal 1 and contact rows
 # equal C_hh[g, h] (mean household contacts of a g-person with h).
 # With A the stacked coefficients and b the right-hand sides:
@@ -185,7 +186,7 @@ fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5,
   # contact rows: column t = clique_contacts of make-up t, flattened
   # column-major, so row (g, h) is at position g + (h - 1) K
   A_c <- matrix(0, K * K, T_)
-  for (t in seq_len(T_)) A_c[, t] <- as.vector(clique_contacts(M[t, ]))
+  for (tt in seq_len(T_)) A_c[, tt] <- as.vector(clique_contacts(M[tt, ]))
   rowg <- rep(seq_len(K), times = K)             # as.vector is column-major
   A_c <- A_c / props[rowg]                       # divide row (g, h) by props_g
   b_c <- as.vector(C_hh)
@@ -212,7 +213,9 @@ fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5,
   # fitted margins, recomputed from y
   fit_people  <- as.vector(t(M) %*% y)           # people per person, by group
   fit_C <- matrix(0, K, K)
-  for (t in which(y > 0)) fit_C <- fit_C + y[t] * clique_contacts(M[t, ])
+  for (tt in which(y > 0)) {
+    fit_C <- fit_C + y[tt] * clique_contacts(M[tt, ])
+  }
   fit_C <- fit_C / props
   out <- list(y = y, people_fit = fit_people / props, C_fit = fit_C,
               n_types_used = sum(y * 1e6 > 1e-3))
@@ -344,7 +347,8 @@ assign_venues <- function(pop, p_member, sizes, max_size = Inf,
                           totals = "poisson") {
   ids <- select_members(pop, p_member, totals)
   ids <- ids[sample.int(length(ids))]
-  sz <- draw_venue_sizes(length(ids), sizes, max_size = min(max_size, length(ids)))
+  sz <- draw_venue_sizes(length(ids), sizes,
+                         max_size = min(max_size, length(ids)))
   venue <- rep(NA_integer_, pop$N)
   venue[ids] <- rep(seq_along(sz), sz)
   venue
@@ -416,7 +420,8 @@ venue_targets <- function(pop, venue, C_set, p_member, totals = "poisson") {
 # -----------------------------------------------------------------------------
 build_venue_layers <- function(pop, D_list, rho_boost, ep, cut_fun,
                                venue_spec,
-                               order = c("Household", "School", "Work", "Other"),
+                               order = c("Household", "School", "Work",
+                                         "Other"),
                                spillover = TRUE, rho_baseline = 1,
                                totals = c("poisson", "expected"),
                                verbose = FALSE) {

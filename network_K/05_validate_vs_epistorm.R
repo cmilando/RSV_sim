@@ -49,7 +49,8 @@ setting    <- "Total"       # or "household", "work", "school", "other"
 
 # age groups, in the 02_EpistormMix.R style (right-closed cut breaks)
 cut_breaks   <- c(seq(0, 80, by = 5), 120)    # same as 02 -> K = 17
-# cut_breaks <- c(0, 4, 19, 64, 120)          # coarser: [0,4] (4,19] (19,64] (64,120]
+# coarser: [0,4] (4,19] (19,64] (64,120]
+# cut_breaks <- c(0, 4, 19, 64, 120)
 
 Npeople      <- 5000
 rho_set      <- c(0, 100, 1000)
@@ -102,8 +103,8 @@ if (check_vs_02 && identical(cut_breaks, c(seq(0, 80, by = 5), 120))) {
                     cont_grp = ref$cont_age_by5_80, ncont = ref$ncont)
   D02 <- to_matrix(ref, lev)
   stopifnot(isTRUE(all.equal(D, D02)))
-  cat("1b: epistorm_fct_matrix() matches age_matrix_s_fct from 02_EpistormMix.R",
-      "(setting =", setting, ")\n")
+  cat("1b: epistorm_fct_matrix() matches age_matrix_s_fct from",
+      "02_EpistormMix.R (setting =", setting, ")\n")
 }
 
 # /////////////////////////////////////////////////////////////////////////////
@@ -228,9 +229,11 @@ heat <- function(dt, title) {
 diff_heat <- function(dt, title) {
   w <- dcast(dt, resp_grp + cont_grp ~ what, value.var = "ncont")
   d <- rbind(
-    w[, .(resp_grp, cont_grp, diff = `simulated network` - `target (reciprocal)`,
+    w[, .(resp_grp, cont_grp,
+          diff = `simulated network` - `target (reciprocal)`,
           vs = "VALIDATION: simulated - target (reciprocal)")],
-    w[, .(resp_grp, cont_grp, diff = `target (reciprocal)` - `data (02_EpistormMix)`,
+    w[, .(resp_grp, cont_grp,
+          diff = `target (reciprocal)` - `data (02_EpistormMix)`,
           vs = "CONTEXT: target - survey data (reciprocity adjustment)")]
   )
   d[, vs := factor(vs, levels = unique(vs))]   # validation panel first
@@ -255,7 +258,8 @@ scatter <- ggplot(wide) +
              alpha = 0.6) +
   facet_wrap(~ paste("rho_boost =", rho_boost)) +
   coord_fixed() +
-  labs(title = "Each cell of the contact matrix: simulated vs target (reciprocal)",
+  labs(title = paste("Each cell of the contact matrix:",
+                     "simulated vs target (reciprocal)"),
        x = "target (reciprocal input matrix)", y = "simulated network") +
   theme_bw()
 
@@ -273,8 +277,9 @@ rowsum_plot <- all_long[, .(mean_contacts = sum(ncont)),
 pdf("network_K/figures/validate_vs_epistorm.pdf", width = 14, height = 7)
 for (rb in rho_set) {
   sub <- all_long[rho_boost == rb]
-  print(heat(sub, sprintf("Contact matrix (%s), N = %d, rho_boost = %s, targets = %s",
-                          setting, Npeople, rb, targets_method)))
+  print(heat(sub, sprintf(
+    "Contact matrix (%s), N = %d, rho_boost = %s, targets = %s",
+    setting, Npeople, rb, targets_method)))
   print(diff_heat(sub, sprintf("Differences, rho_boost = %s", rb)))
 }
 print(scatter)

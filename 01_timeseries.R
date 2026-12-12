@@ -16,13 +16,13 @@ make_bars <- function(starttime, endtime, xfill, n_days) {
   return(annotate(geom = 'rect',
                   xmin = get_rect_hours(starttime, n_days),
                   xmax = get_rect_hours(endtime, n_days),
-                  ymin= -Inf, ymax = Inf, fill = xfill))
+                  ymin = -Inf, ymax = Inf, fill = xfill))
 }
 
 get_melt <- function(x, xnames, xcol = 'hour', xoffset = 0) {
   x = data.table(x)
   names(x) = as.character(xnames)
-  x$new_col_name_here = (1:nrow(x)) - xoffset
+  x$new_col_name_here = seq_len(nrow(x)) - xoffset
   names(x)[ncol(x)] = xcol
   return(melt(x, id.vars = xcol))
 }
@@ -39,7 +39,7 @@ make_tracked_plots <- function(out, n_days = n_days,
 
   p1 <- ggplot(person_seir_melt) + theme_classic2() +
     geom_tile(aes(x = hour, y = variable, fill = value),
-              color= 'white', linewidth = 0.05) +
+              color = 'white', linewidth = 0.05) +
     scale_fill_viridis_d(name = NULL) + ylab("person_id") +
     coord_cartesian(xlim = xzoom) +
     theme(axis.text.y = element_blank()) +
@@ -54,8 +54,8 @@ make_tracked_plots <- function(out, n_days = n_days,
 
   p1a <-  ggplot(person_location_melt) + theme_classic2() +
     geom_tile(aes(x = hour, y = variable, fill = value),
-              color= 'white', linewidth = 0.05) +
-    scale_fill_viridis_d(option = 'magma', name= NULL) +
+              color = 'white', linewidth = 0.05) +
+    scale_fill_viridis_d(option = 'magma', name = NULL) +
     ylab("person_id") +
     coord_cartesian(xlim = xzoom) +
     theme(axis.text.y = element_blank()) +
@@ -70,7 +70,7 @@ make_tracked_plots <- function(out, n_days = n_days,
     make_bars(9, 17, 'lavender', n_days) +
     make_bars(17, 20, 'lightyellow', n_days) +
     geom_line(aes(x = hour, y = value, color = variable),
-              show.legend = F) +
+              show.legend = FALSE) +
     coord_cartesian(xlim = xzoom, ylim = c(0, 1)) +
     ylab("%") +
     ggtitle("Households: % of population infected")
@@ -84,7 +84,7 @@ make_tracked_plots <- function(out, n_days = n_days,
     make_bars(17, 20, 'lightyellow', n_days) +
     coord_cartesian(xlim = xzoom, ylim = c(0, 1)) +
     geom_line(aes(x = hour, y = value, color = variable),
-              show.legend = F) +
+              show.legend = FALSE) +
     ylab("%") +
     ggtitle("Work places: % of population infected")
 
@@ -97,7 +97,7 @@ make_tracked_plots <- function(out, n_days = n_days,
     make_bars(17, 20, 'lightyellow', n_days) +
     coord_cartesian(xlim = xzoom, ylim = c(0, 1)) +
     geom_line(aes(x = hour, y = value, color = variable),
-              show.legend = F) +
+              show.legend = FALSE) +
     ylab("%") +
     ggtitle("Schools: % of population infected")
 
@@ -110,9 +110,9 @@ make_tracked_plots <- function(out, n_days = n_days,
     make_bars(17, 20, 'lightyellow', n_days) +
     coord_cartesian(xlim = xzoom, ylim = c(0, 1)) +
     geom_line(aes(x = hour, y = value, color = variable),
-              show.legend = F) +
+              show.legend = FALSE) +
     ylab("%") +
-    ggtitle("Communities: % of population infected")
+    ggtitle("Other contacts of tracked people: % infected")
   p4
 
   #
@@ -155,7 +155,7 @@ make_diagnostic_plots <- function(out, n_days = n_days,
 
   ##
   p_ever_infected = data.table(p = out$p_ever_infected)
-  p_ever_infected$hour = 1:nrow(p_ever_infected)
+  p_ever_infected$hour = seq_len(nrow(p_ever_infected))
 
   p4 <- ggplot(p_ever_infected) + theme_classic2() +
     geom_line(aes(x = hour, y = p * 100), col = 'red') +
@@ -163,7 +163,7 @@ make_diagnostic_plots <- function(out, n_days = n_days,
     ggtitle("Percent ever infected")
 
   #
-  p1 + p2 + p3 + p4
+  p1 + p2 + p3 + p4 +
     plot_layout(ncol = 1)
 
 }
@@ -175,9 +175,38 @@ make_diagnostic_plots <- function(out, n_days = n_days,
 #' ////////////////////////////////////////////////////////////////////////////
 #' ============================================================================
 
-pop_df <- readRDS("demo_pop.RDS")
+# -----------------------------------------------------------------------------
+# population and contacts from network_K_cpp/vignette_100k.Rmd
+#   people:   id (1-based), age, household, school, workplace (venue ids, NA =
+#             none), ...
+#   contacts: from, to (1-based ids), setting (Household / School / Work /
+#             Other); each pair once
+# They are converted to the same df columns the C++ code has always used
+# (0-based ids, -1 = none), plus a contact matrix with setting codes that
+# match the locations: 0 Household, 1 Work, 2 School, 3 Other (community).
+# -----------------------------------------------------------------------------
+pop_file <- "network_K_cpp/output/population_99948.rds"
+pop <- readRDS(pop_file)
+
+na_to_m1 <- function(x) ifelse(is.na(x), -1L, as.integer(x) - 1L)
+pop_df <- data.table(
+  person_id    = pop$people$id - 1L,
+  age          = pop$people$age,
+  household_id = na_to_m1(pop$people$household),
+  work_id      = na_to_m1(pop$people$workplace),
+  school_id    = na_to_m1(pop$people$school),
+  community_id = -1L          # no community venues: Other contacts are in
+)                             # the contact table
 head(pop_df)
 dim(pop_df)
+
+setting_code <- c(Household = 0L, Work = 1L, School = 2L, Other = 3L)
+contacts_mat <- cbind(from    = pop$contacts$from - 1L,
+                      to      = pop$contacts$to - 1L,
+                      setting = setting_code[pop$contacts$setting])
+mode(contacts_mat) <- "integer"
+stopifnot(!anyNA(contacts_mat))
+table(pop$contacts$setting)
 
 ## add asyptomatic
 set.seed(1234)
@@ -192,7 +221,8 @@ head(pop_df)
 set.seed(1236)
 pop_df$infected <- FALSE
 infection_percent <- 0.1
-rr <- sample(1:nrow(pop_df), infection_percent * nrow(pop_df), replace = F)
+rr <- sample(seq_len(nrow(pop_df)), infection_percent * nrow(pop_df),
+             replace = FALSE)
 pop_df$infected[rr] <- TRUE
 head(pop_df)
 
@@ -224,18 +254,18 @@ ta_mat
 set.seed(123) # so certain random things always flip the same way
 
 # set some person IDS to track
-# and some hh ids
-
-# what do you want to track
-# set up some things to track
-# huh, they have both a work ID and school ID, thats .... incorrect ... ?
-# also seems like
-xx <- subset(pop_df, household_id %in% c(4))
+# one household with at least 3 people that includes a worker and a school
+# member, so every tracked panel has something in it
+hh_ok <- pop_df[, .(n = .N, any_work = any(work_id >= 0),
+                    any_school = any(school_id >= 0)), by = household_id][
+  n >= 3 & any_work & any_school, household_id]
+xx <- subset(pop_df, household_id %in% hh_ok[1])
 xx
 person_IDs = xx$person_id
-work_IDs = unique(subset(xx, work_id != -999)$work_id)
-school_IDs = unique(subset(xx, school_id != -999)$school_id)
-comm_IDs = unique(xx$community_id)
+work_IDs = unique(subset(xx, work_id >= 0)$work_id)
+school_IDs = unique(subset(xx, school_id >= 0)$school_id)
+comm_IDs = xx$person_id     # no community venues: track these PEOPLE's
+                            # Other contacts instead
 hh_ids = unique(xx$household_id)
 
 track = list(person_IDs = person_IDs,
@@ -257,6 +287,7 @@ set.seed(12345)
 out <- get_timeseries(
   df_mat,
   ta_mat,
+  contacts = contacts_mat,   # NEW: who each person's contacts are
   n_days = 100,
   ## ** variables for calibration
   transmission_probability = 0.00125,
@@ -283,12 +314,3 @@ out <- get_timeseries(
 )
 
 make_tracked_plots(out, n_days = 100, ncol = 2, xzoom = c(0, 100 * 25))
-
-
-
-
-
-
-
-
-

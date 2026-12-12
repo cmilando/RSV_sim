@@ -17,7 +17,8 @@
 # the 5-year bins used in Total-M-by5_80-df.csv (lower bounds), last is 80+
 BINS5_LOWER <- seq(0, 80, by = 5)
 
-# label a set of lower bounds, e.g. c(0, 5, 20, 65) -> "0-4" "5-19" "20-64" "65+"
+# label a set of lower bounds, e.g.
+# c(0, 5, 20, 65) -> "0-4" "5-19" "20-64" "65+"
 age_labels <- function(age_breaks) {
   upper <- c(age_breaks[-1] - 1, NA)
   ifelse(is.na(upper), paste0(age_breaks, "+"), paste0(age_breaks, "-", upper))
@@ -182,7 +183,8 @@ draw_targets_blocks <- function(group, C, totals = c("poisson", "expected")) {
       E <- min(E, N_g[g] * (N_g[g] - 1) / 2)          # complete graph max
       target[ids[[g]], g] <- spread_stubs(2 * E, N_g[g], N_g[g] - 1)
     } else {
-      lam <- 0.5 * (N_g[g] * C[g, h] + N_g[h] * C[h, g])  # = N_g C[g,h] if reciprocal
+      # = N_g C[g,h] if C is reciprocal
+      lam <- 0.5 * (N_g[g] * C[g, h] + N_g[h] * C[h, g])
       E <- min(draw_block_total(lam, totals), N_g[g] * N_g[h])
       target[ids[[g]], h] <- spread_stubs(E, N_g[g], N_g[h])
       target[ids[[h]], g] <- spread_stubs(E, N_g[h], N_g[g])
@@ -228,7 +230,8 @@ print.Person <- function(x, ...) {
   cat(paste0("<Person ", x$id, ", group ", x$group, ">\n"))
   for (h in seq_along(x$contacts)) {
     cat(paste0("  group ", h, " (", length(x$contacts[[h]]), "/",
-               x$target[h], "): ", paste(x$contacts[[h]], collapse = " "), "\n"))
+               x$target[h], "): ",
+               paste(x$contacts[[h]], collapse = " "), "\n"))
   }
   invisible(x)
 }

@@ -1,5 +1,7 @@
 ---
-title: "A 100,000-person contact network that matches the Epistorm-Mix contact matrices"
+title: >-
+  A 100,000-person contact network that matches the Epistorm-Mix
+  contact matrices
 output:
   html_document:
     toc: true
@@ -107,7 +109,8 @@ each other age group, divided by that group's weighted number of respondents.
 Contacts with a missing setting or age are dropped, as in 02.
 
 ```{r matrices}
-D_list <- setting_matrices(ep, cut_fun, lev)   # Household, School, Work, Other, Total
+# Household, School, Work, Other, Total
+D_list <- setting_matrices(ep, cut_fun, lev)
 sapply(D_list, dim)
 
 # the four settings add up to Total
@@ -359,7 +362,8 @@ kable(spillover_summary(layers, by = "level"))
 ```
 
 ```{r spillover-age, fig.width = 10, fig.height = 3.5}
-sp_age <- spillover_summary(layers, by = "age")[setting %in% c("School", "Work")]
+sp_age <- spillover_summary(layers, by = "age")[
+  setting %in% c("School", "Work")]
 ggplot(sp_age, aes(age_group, spillover_pct, fill = setting)) +
   geom_col(position = "dodge") +
   labs(x = "Age group", y = "% of contacts that are spillover", fill = NULL) +

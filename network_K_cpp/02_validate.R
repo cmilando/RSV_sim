@@ -120,12 +120,18 @@ validate_network <- function(net, C = NULL, digits = 2, print = TRUE) {
   if (!is.null(C)) out$input_C <- C
   if (print) {
     cat("== integrity: OK\n")
-    if (!is.null(C)) { cat("\n== input C (expected targets)\n"); print(round(C, digits)) }
-    cat("\n== mean drawn targets per group\n");   print(round(out$target_C, digits))
-    cat("\n== realized contact matrix\n");        print(round(out$realized_C, digits))
+    if (!is.null(C)) {
+      cat("\n== input C (expected targets)\n")
+      print(round(C, digits))
+    }
+    cat("\n== mean drawn targets per group\n")
+    print(round(out$target_C, digits))
+    cat("\n== realized contact matrix\n")
+    print(round(out$realized_C, digits))
     cat("\n== realized / target (per block)\n")
     print(round(out$realized_C / out$target_C, digits))
-    cat("\n== degrees per group\n"); print(out$degrees, row.names = FALSE, digits = 3)
+    cat("\n== degrees per group\n")
+    print(out$degrees, row.names = FALSE, digits = 3)
     cl <- out$clustering
     cat("\n== clustering\n")
     cat("edges:", cl$n_edges, " triangles:", cl$n_triangles,
@@ -158,17 +164,20 @@ plot_network_K <- function(net, layout_seed = 123, vertex.size = 4,
                            edge_color = c("grey", "group"), labels = FALSE,
                            drop_isolates = FALSE, main = NULL,
                            legend_pos = "topleft", ...) {
+
   edge_color <- match.arg(edge_color)
+
   g <- as_igraph(net)
+
   if (drop_isolates) g <- delete_vertices(g, which(degree(g) == 0))
 
   pal <- age_palette(net$K)
   vg  <- V(g)$group
 
   if (edge_color == "group") {
-    ends <- ends(g, E(g), names = FALSE)
-    same <- vg[ends[, 1]] == vg[ends[, 2]]
-    ecol <- ifelse(same, pal[vg[ends[, 1]]], "grey80")
+    ends_m <- ends(g, E(g), names = FALSE)
+    same <- vg[ends_m[, 1]] == vg[ends_m[, 2]]
+    ecol <- ifelse(same, pal[vg[ends_m[, 1]]], "grey80")
     ewid <- ifelse(same, 1.8, 1)
   } else {
     ecol <- "grey40"

@@ -66,7 +66,8 @@ household_templates <- function(ep, cut_fun, lev, max_size = 12) {
   w_hh <- comp$weight[keep] / size
 
   comp_key <- apply(M, 1, paste, collapse = ",")
-  agg <- data.table(comp_key = comp_key, w = w_hh)[, .(freq = sum(w)), by = comp_key]
+  agg <- data.table(comp_key = comp_key, w = w_hh)[
+    , .(freq = sum(w)), by = comp_key]
   Mt <- do.call(rbind, lapply(strsplit(agg$comp_key, ","), as.integer))
   colnames(Mt) <- lev
   list(M = Mt, size = rowSums(Mt), freq = agg$freq / sum(agg$freq))
@@ -92,7 +93,7 @@ fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5) {
   A_p <- t(M) / props                            # K x T, target 1
   b_p <- rep(1, K)
   A_c <- matrix(0, K * K, T_)
-  for (t in seq_len(T_)) A_c[, t] <- as.vector(clique_contacts(M[t, ]))
+  for (tt in seq_len(T_)) A_c[, tt] <- as.vector(clique_contacts(M[tt, ]))
   rowg <- rep(seq_len(K), times = K)             # as.vector is column-major
   A_c <- A_c / props[rowg]
   b_c <- as.vector(C_hh)
@@ -117,7 +118,9 @@ fit_households <- function(tmpl, props, C_hh, lambda = 1e-3, w_people = 5) {
 
   fit_people  <- as.vector(t(M) %*% y)           # people per person, by group
   fit_C <- matrix(0, K, K)
-  for (t in which(y > 0)) fit_C <- fit_C + y[t] * clique_contacts(M[t, ])
+  for (tt in which(y > 0)) {
+    fit_C <- fit_C + y[tt] * clique_contacts(M[tt, ])
+  }
   fit_C <- fit_C / props
   list(y = y, people_fit = fit_people / props, C_fit = fit_C,
        n_types_used = sum(y * 1e6 > 1e-3))
@@ -224,7 +227,8 @@ assign_venues <- function(pop, p_member, sizes, max_size = Inf,
                           totals = "poisson") {
   ids <- select_members(pop, p_member, totals)
   ids <- ids[sample.int(length(ids))]
-  sz <- draw_venue_sizes(length(ids), sizes, max_size = min(max_size, length(ids)))
+  sz <- draw_venue_sizes(length(ids), sizes,
+                         max_size = min(max_size, length(ids)))
   venue <- rep(NA_integer_, pop$N)
   venue[ids] <- rep(seq_along(sz), sz)
   venue
@@ -296,7 +300,8 @@ venue_targets <- function(pop, venue, C_set, p_member, totals = "poisson") {
 # -----------------------------------------------------------------------------
 build_venue_layers <- function(pop, D_list, rho_boost, ep, cut_fun,
                                venue_spec,
-                               order = c("Household", "School", "Work", "Other"),
+                               order = c("Household", "School", "Work",
+                                         "Other"),
                                spillover = TRUE, rho_baseline = 1,
                                totals = c("poisson", "expected"),
                                verbose = FALSE) {

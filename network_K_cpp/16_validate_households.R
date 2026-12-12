@@ -97,7 +97,8 @@ hh_n <- as.data.table(ep$cont)[cont_setting == "Household" & !is.na(cont_age),
 rs <- hh_n[as.data.table(ep$resp), on = "resp_id"][is.na(N), N := 0]
 rs[, size := N + 1]
 dropped <- rs[size > 12, sum(weight)] / rs[, sum(weight)]
-cat(sprintf("households over 12 people (dropped): %d respondent(s), %.2f%% of weight, sizes %s\n",
+cat(sprintf(paste0("households over 12 people (dropped): %d respondent(s),",
+                   " %.2f%% of weight, sizes %s\n"),
             rs[size > 12, .N], 100 * dropped,
             paste(rs[size > 12, size], collapse = ", ")))
 surv_size <- rs[size <= 12, .(share = sum(weight)), by = size][
@@ -134,7 +135,8 @@ check("KKT: gradient >= 0 where households = 0", kkt_zero < tol_kkt,
       sprintf("(max violation = %.1e)", kkt_zero))
 
 # 2c. targets met
-check("people per age group = Census", max(abs(fit$people_fit - 1)) < tol_people,
+check("people per age group = Census",
+      max(abs(fit$people_fit - 1)) < tol_people,
       sprintf("(fit / Census %.4f-%.4f)", min(fit$people_fit),
               max(fit$people_fit)))
 cor_fit <- cor(as.vector(fit$C_fit), as.vector(C_hh))
@@ -241,7 +243,8 @@ round_sum <- round_tab[, .(people = round(mean(people)),
                            max_abs_diff = round(mean(max_abs_diff), 4),
                            mean_abs_diff = round(mean(mean_abs_diff), 5),
                            cor = round(mean(cor), 5),
-                           max_age_share_diff = round(mean(max_age_share_diff), 5)),
+                           max_age_share_diff =
+                             round(mean(max_age_share_diff), 5)),
                        by = N]
 print(round_sum)
 # the error from rounding should shrink as the population grows

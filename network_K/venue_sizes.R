@@ -18,8 +18,10 @@
 # (newest edition of this table; d23-d25 versions not published)
 # -----------------------------------------------------------------------------
 SCHOOL_SIZES <- data.frame(
-  lower  = c(1,   100, 200, 300, 400, 500, 600, 700, 800, 1000, 1500, 2000, 3000),
-  upper  = c(99,  199, 299, 399, 499, 599, 699, 799, 999, 1499, 1999, 2999, 4000),
+  lower  = c(1,   100, 200, 300, 400, 500, 600, 700, 800,
+             1000, 1500, 2000, 3000),
+  upper  = c(99,  199, 299, 399, 499, 599, 699, 799, 999,
+             1499, 1999, 2999, 4000),
   weight = c(9.96, 9.41, 12.62, 15.35, 14.15, 10.88, 7.71, 5.18, 5.73,
              5.11, 2.02, 1.53, 0.34),
   # percent of ENROLLMENT in each class (same table)
@@ -31,7 +33,8 @@ SCHOOL_SIZES <- data.frame(
 # WORKPLACES: BLS Quarterly Census of Employment and Wages (QCEW), private
 # ownership, all industries, United States, establishments by employment
 # size class, first quarter 2026 (size class set by March employment).
-# Open-data size slices: https://data.bls.gov/cew/data/api/2026/1/size/{1..9}.csv
+# Open-data size slices:
+#   https://data.bls.gov/cew/data/api/2026/1/size/{1..9}.csv
 # Size codes: https://www.bls.gov/cew/classifications/size/size-titles.htm
 # "Fewer than 5" may include establishments with zero employees; here 1-4.
 # -----------------------------------------------------------------------------
